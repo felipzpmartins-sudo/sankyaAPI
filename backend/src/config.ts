@@ -41,6 +41,31 @@ const schema = z.object({
     .string()
     .url()
     .default("http://18.228.91.135:1337/api/viacerta/usersActivedReport"),
+  // Sponte (BI das unidades My Robot). As credenciais de cada unidade
+  // (nCodigoClienteSponte / sTokenSponte) moram na tabela `units` do MySQL do
+  // MyRobot; o backend le essa tabela a cada ciclo e nunca grava o token no
+  // SQLite. Sem MYROBOT_MYSQL_URL o sync do Sponte fica desligado e o resto do
+  // painel segue normal. Formato: mysql://usuario:senha@host:3306/myrobot
+  MYROBOT_MYSQL_URL: z.string().url().optional(),
+  // Alternativas ao MySQL, na ordem em que sao usadas:
+  //  - SPONTE_UNIDADES_JSON: a lista em JSON numa linha so (para o Railway),
+  //    gerada por `npm run sponte:sync -- --gerar-json`.
+  //  - SPONTE_UNIDADES_ARQUIVO: CSV exportado do Workbench com as colunas da
+  //    tabela `units` (usado se o arquivo existir).
+  SPONTE_UNIDADES_JSON: z.string().optional(),
+  SPONTE_UNIDADES_ARQUIVO: z.string().default("./data/sponte-unidades.csv"),
+  SPONTE_API_URL: z
+    .string()
+    .url()
+    .default("https://api.sponteeducacional.net.br/WSAPIEdu.asmx"),
+  SPONTE_SYNC_INTERVAL_MS: z.coerce.number().int().positive().default(21_600_000),
+  // Primeiro dia que o sync le do Sponte (vencimento, matricula, encerramento).
+  SPONTE_HISTORICO_DESDE: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use AAAA-MM-DD.")
+    .default("2025-01-01"),
+  // Pausa entre chamadas ao Sponte, para nao bater no limite (retorno 57).
+  SPONTE_PAUSA_MS: z.coerce.number().int().min(0).default(300),
   SYNC_INTERVAL_MS: z.coerce.number().int().positive().default(300_000),
   SYNC_INTERVAL_SLOW_MS: z.coerce.number().int().positive().default(1_800_000),
   SYNC_ENABLED: z

@@ -16,6 +16,8 @@ import { syncRateio } from "./rateio.js";
 import { syncVinculos } from "./vinculos.js";
 import { syncItens } from "./itens.js";
 import { getSyncState } from "./state.js";
+import { syncSponte } from "../sponte/sync.js";
+import { fonteDeUnidades } from "../sponte/unidades.js";
 
 const logger = pino({
   level: config.LOG_LEVEL,
@@ -192,6 +194,27 @@ export function startScheduler(): void {
       void runMainSync();
     }, config.SYNC_INTERVAL_MS),
   );
+
+  startSponteScheduler();
+}
+
+/**
+ * Sponte roda no proprio relogio (padrao 6 h): sao dezenas de chamadas por
+ * unidade e o dado nao muda de minuto em minuto. Comeca 2 minutos depois do
+ * boot para nao disputar com a carga inicial do Sankhya.
+ */
+function startSponteScheduler(): void {
+  const fonte = fonteDeUnidades();
+  if (!fonte) {
+    logger.info("sync sponte desligado (sem SPONTE_UNIDADES_JSON, arquivo de unidades ou MYROBOT_MYSQL_URL)");
+    return;
+  }
+  logger.info({ fonte }, "sync sponte ligado");
+  const rodar = () => void runSync("sponte", async () => {
+    await syncSponte();
+  });
+  timers.push(setTimeout(rodar, 120_000));
+  timers.push(setInterval(rodar, config.SPONTE_SYNC_INTERVAL_MS));
 }
 
 export function stopScheduler(): void {

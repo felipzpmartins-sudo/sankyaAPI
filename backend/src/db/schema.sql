@@ -494,3 +494,115 @@ CREATE TABLE IF NOT EXISTS metas_vendedor (
   alterado_em   TEXT NOT NULL,
   PRIMARY KEY (CODVEND, ano_mes)
 );
+
+-- ============================================================================
+-- Sponte: BI das unidades My Robot School
+--
+-- Espelho do Sponte (WSAPIEdu) sem regra de negocio; as regras (receita,
+-- inadimplencia, matriculas) ficam em services/sponte-bi.ts. Toda linha guarda
+-- o codigo do cliente Sponte (uma unidade = um CodigoCliente), o ID original
+-- do Sponte, o JSON cru devolvido (sem dado pessoal sensivel) e quando foi lido.
+-- ============================================================================
+
+-- Unidades lidas da tabela `units` do MySQL do MyRobot. O token NAO fica aqui.
+CREATE TABLE IF NOT EXISTS sponte_unidades (
+  codigo_cliente       INTEGER PRIMARY KEY,
+  idunits              INTEGER,
+  nome                 TEXT NOT NULL,
+  empresa              TEXT,
+  cnpj                 TEXT,
+  idcountry            INTEGER,
+  moeda                TEXT,
+  ativa                INTEGER NOT NULL DEFAULT 1,
+  ultimo_sync_ok_em    TEXT,
+  ultimo_erro          TEXT,
+  ultimo_erro_em       TEXT,
+  atualizado_em        TEXT NOT NULL
+);
+
+-- Contas a receber (GetParcelas): uma linha por parcela.
+CREATE TABLE IF NOT EXISTS sponte_parcelas_receber (
+  codigo_cliente    INTEGER NOT NULL,
+  conta_receber_id  INTEGER NOT NULL,
+  numero_parcela    TEXT NOT NULL,
+  aluno_id          INTEGER,
+  situacao          TEXT,
+  vencimento        TEXT,
+  data_pagamento    TEXT,
+  valor_parcela     REAL NOT NULL DEFAULT 0,
+  valor_pago        REAL NOT NULL DEFAULT 0,
+  categoria_id      INTEGER,
+  categoria         TEXT,
+  forma_cobranca    TEXT,
+  tipo_recebimento  TEXT,
+  raw_json          TEXT NOT NULL,
+  synced_at         TEXT NOT NULL,
+  PRIMARY KEY (codigo_cliente, conta_receber_id, numero_parcela)
+);
+CREATE INDEX IF NOT EXISTS idx_sponte_receber_pagamento
+  ON sponte_parcelas_receber(data_pagamento);
+CREATE INDEX IF NOT EXISTS idx_sponte_receber_vencimento
+  ON sponte_parcelas_receber(codigo_cliente, vencimento);
+
+-- Contas a pagar (GetParcelasPagar): uma linha por parcela.
+CREATE TABLE IF NOT EXISTS sponte_parcelas_pagar (
+  codigo_cliente    INTEGER NOT NULL,
+  conta_pagar_id    INTEGER NOT NULL,
+  numero_parcela    TEXT NOT NULL,
+  situacao          TEXT,
+  vencimento        TEXT,
+  data_pagamento    TEXT,
+  valor_parcela     REAL NOT NULL DEFAULT 0,
+  valor_pago        REAL NOT NULL DEFAULT 0,
+  categoria_id      INTEGER,
+  categoria         TEXT,
+  forma_cobranca    TEXT,
+  tipo_recebimento  TEXT,
+  raw_json          TEXT NOT NULL,
+  synced_at         TEXT NOT NULL,
+  PRIMARY KEY (codigo_cliente, conta_pagar_id, numero_parcela)
+);
+CREATE INDEX IF NOT EXISTS idx_sponte_pagar_pagamento
+  ON sponte_parcelas_pagar(data_pagamento);
+CREATE INDEX IF NOT EXISTS idx_sponte_pagar_vencimento
+  ON sponte_parcelas_pagar(codigo_cliente, vencimento);
+
+-- Matriculas / contratos (GetMatriculas). contrato_key = 'T<ContratoID>' para
+-- turma ou 'L<ContratoAulaLivreID>' para aula livre.
+-- situacao_id: 1 Vigente, 2 Encerrado, 3 Rescindido, 4 Cancelado, 5 Trancado,
+-- 6 Pre-Matricula. tipo_contrato_id: -1 Matricula, -2 Rematricula.
+CREATE TABLE IF NOT EXISTS sponte_matriculas (
+  codigo_cliente     INTEGER NOT NULL,
+  contrato_key       TEXT NOT NULL,
+  aluno_id           INTEGER,
+  situacao_id        INTEGER,
+  situacao           TEXT,
+  tipo_contrato_id   INTEGER,
+  curso              TEXT,
+  turma              TEXT,
+  numero_contrato    TEXT,
+  data_matricula     TEXT,
+  data_inicio        TEXT,
+  data_termino       TEXT,
+  data_encerramento  TEXT,
+  raw_json           TEXT NOT NULL,
+  synced_at          TEXT NOT NULL,
+  PRIMARY KEY (codigo_cliente, contrato_key)
+);
+CREATE INDEX IF NOT EXISTS idx_sponte_matriculas_datas
+  ON sponte_matriculas(data_matricula, data_encerramento);
+
+-- Log de cada chamada ao Sponte, para rastrear qualquer numero ate a origem.
+CREATE TABLE IF NOT EXISTS sponte_sync_log (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  codigo_cliente   INTEGER NOT NULL,
+  metodo           TEXT NOT NULL,
+  parametros       TEXT,
+  iniciado_em      TEXT NOT NULL,
+  duracao_ms       INTEGER NOT NULL,
+  linhas           INTEGER NOT NULL DEFAULT 0,
+  retorno          TEXT,
+  erro             TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sponte_sync_log_quando
+  ON sponte_sync_log(iniciado_em);

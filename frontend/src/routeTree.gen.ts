@@ -14,6 +14,7 @@ import { Route as ComercialRouteImport } from './routes/comercial'
 import { Route as DreRouteImport } from './routes/dre'
 import { Route as ProdutosRouteImport } from './routes/produtos'
 import { Route as QualidadeRouteImport } from './routes/qualidade'
+import { Route as SponteRouteImport } from './routes/sponte'
 import { Route as ViaCertaRouteImport } from './routes/via-certa'
 import { Route as ModulosModuloRouteImport } from './routes/modulos.$modulo'
 
@@ -42,6 +43,11 @@ const QualidadeRoute = QualidadeRouteImport.update({
   path: '/qualidade',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SponteRoute = SponteRouteImport.update({
+  id: '/sponte',
+  path: '/sponte',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ViaCertaRoute = ViaCertaRouteImport.update({
   id: '/via-certa',
   path: '/via-certa',
@@ -59,6 +65,7 @@ export interface FileRoutesByFullPath {
   '/dre': typeof DreRoute
   '/produtos': typeof ProdutosRoute
   '/qualidade': typeof QualidadeRoute
+  '/sponte': typeof SponteRoute
   '/via-certa': typeof ViaCertaRoute
   '/modulos/$modulo': typeof ModulosModuloRoute
 }
@@ -68,6 +75,7 @@ export interface FileRoutesByTo {
   '/dre': typeof DreRoute
   '/produtos': typeof ProdutosRoute
   '/qualidade': typeof QualidadeRoute
+  '/sponte': typeof SponteRoute
   '/via-certa': typeof ViaCertaRoute
   '/modulos/$modulo': typeof ModulosModuloRoute
 }
@@ -78,6 +86,7 @@ export interface FileRoutesById {
   '/dre': typeof DreRoute
   '/produtos': typeof ProdutosRoute
   '/qualidade': typeof QualidadeRoute
+  '/sponte': typeof SponteRoute
   '/via-certa': typeof ViaCertaRoute
   '/modulos/$modulo': typeof ModulosModuloRoute
 }
@@ -89,6 +98,7 @@ export interface FileRouteTypes {
     | '/dre'
     | '/produtos'
     | '/qualidade'
+    | '/sponte'
     | '/via-certa'
     | '/modulos/$modulo'
   fileRoutesByTo: FileRoutesByTo
@@ -98,6 +108,7 @@ export interface FileRouteTypes {
     | '/dre'
     | '/produtos'
     | '/qualidade'
+    | '/sponte'
     | '/via-certa'
     | '/modulos/$modulo'
   id:
@@ -107,6 +118,7 @@ export interface FileRouteTypes {
     | '/dre'
     | '/produtos'
     | '/qualidade'
+    | '/sponte'
     | '/via-certa'
     | '/modulos/$modulo'
   fileRoutesById: FileRoutesById
@@ -117,6 +129,7 @@ export interface RootRouteChildren {
   DreRoute: typeof DreRoute
   ProdutosRoute: typeof ProdutosRoute
   QualidadeRoute: typeof QualidadeRoute
+  SponteRoute: typeof SponteRoute
   ViaCertaRoute: typeof ViaCertaRoute
   ModulosModuloRoute: typeof ModulosModuloRoute
 }
@@ -158,6 +171,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof QualidadeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sponte': {
+      id: '/sponte'
+      path: '/sponte'
+      fullPath: '/sponte'
+      preLoaderRoute: typeof SponteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/via-certa': {
       id: '/via-certa'
       path: '/via-certa'
@@ -181,6 +201,7 @@ const rootRouteChildren: RootRouteChildren = {
   DreRoute: DreRoute,
   ProdutosRoute: ProdutosRoute,
   QualidadeRoute: QualidadeRoute,
+  SponteRoute: SponteRoute,
   ViaCertaRoute: ViaCertaRoute,
   ModulosModuloRoute: ModulosModuloRoute,
 }

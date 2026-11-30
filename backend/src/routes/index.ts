@@ -7,6 +7,7 @@ import { empresaParam } from "../utils/empresa.js";
 import { config } from "../config.js";
 import { getDb } from "../db/connection.js";
 import { dashboardRouter, empresasRouter, vendedoresRouter } from "./dashboard.js";
+import { sponteRouter } from "./sponte.js";
 import {
   createSessionToken,
   authenticateLogin,
@@ -75,6 +76,7 @@ router.get("/health", (_req, res) => {
       naturezas: getSyncState("naturezas") ?? null,
       tipos_operacao: getSyncState("tipos_operacao") ?? null,
       tipos_titulo: getSyncState("tipos_titulo") ?? null,
+      sponte: getSyncState("sponte") ?? null,
     },
     rows: {
       pedidos: tableCount("pedidos"),
@@ -83,6 +85,10 @@ router.get("/health", (_req, res) => {
       projetos: tableCount("projetos"),
       titulos_rateio: tableCount("titulos_rateio"),
       produto_estoque: tableCount("produto_estoque"),
+      sponte_unidades: tableCount("sponte_unidades"),
+      sponte_parcelas_receber: tableCount("sponte_parcelas_receber"),
+      sponte_parcelas_pagar: tableCount("sponte_parcelas_pagar"),
+      sponte_matriculas: tableCount("sponte_matriculas"),
     },
     data_available: {
       pedidos_ate: latestFaturamentoDate(),
@@ -181,6 +187,7 @@ router.get("/auth/session", (req, res) => {
 router.use("/empresas", empresasRouter);
 router.use("/vendedores", vendedoresRouter);
 router.use("/dashboard", dashboardRouter);
+router.use("/sponte", sponteRouter);
 
 const viaCertaAlunosAtivosQuery = z.object({
   month: z.string().regex(/^(0[1-9]|1[0-2])$/),

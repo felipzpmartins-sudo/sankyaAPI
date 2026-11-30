@@ -4,6 +4,7 @@ import {
   GraduationCap,
   LineChart,
   Package,
+  School,
   Search,
   ShieldAlert,
   Sparkles,
@@ -39,6 +40,7 @@ const dashboards: NavItem[] = [
   { title: "Rateio por projeto", icon: ShieldAlert, url: "/qualidade" },
   { title: "Comercial", icon: Users, url: "/comercial" },
   { title: "Produtos", icon: Package, url: "/produtos" },
+  { title: "Unidades My Robot", icon: School, url: "/sponte" },
   { title: "Alunos Via Certa", icon: GraduationCap, url: "/via-certa" },
 ];
 
