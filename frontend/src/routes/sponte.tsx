@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowDownUp,
   CalendarDays,
+  ChevronDown,
   GraduationCap,
   Landmark,
   RefreshCw,
@@ -53,14 +54,7 @@ import {
   chartTooltipLabelStyle,
   chartTooltipStyle,
 } from "@/lib/chart-style";
-import {
-  formatCompactCurrency,
-  formatCurrency,
-  formatDate,
-  formatDateTime,
-  formatInt,
-  formatPercent,
-} from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, formatInt, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -168,8 +162,17 @@ export const Route = createFileRoute("/sponte")({ component: SpontePage });
 // ---------------------------------------------------------------------------
 
 const MESES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
-const nomeMes = (m: string) =>
-  new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(new Date(2026, Number(m) - 1, 1));
+const nomeMes = (m: string) => {
+  const nome = new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(
+    new Date(2026, Number(m) - 1, 1),
+  );
+  return nome.charAt(0).toUpperCase() + nome.slice(1);
+};
+/** Eixo do grafico em "280 mil" / "1,2 mi": curto o bastante para nao quebrar. */
+const eixoReais = (v: number) =>
+  Math.abs(v) >= 1_000_000
+    ? `${(v / 1_000_000).toFixed(1).replace(".", ",")} mi`
+    : `${Math.round(v / 1000)} mil`;
 const mesCurto = (anoMes: string) => {
   const [ano, mes] = anoMes.split("-").map(Number);
   return new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit" })
@@ -340,17 +343,7 @@ function SpontePage() {
 
       {data && !semDados && (
         <>
-          <SyncStatus sync={data.sync} semAcesso={data.sem_acesso} />
-          {data.sem_baixa_recente.length > 0 && (
-            <div className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-2.5 text-xs text-warning">
-              Unidades que não dão baixa dos pagamentos no Sponte: a receita delas aparece menor que
-              a real e a inadimplência não é calculada.{" "}
-              {data.sem_baixa_recente
-                .map((u) => `${u.nome} (${motivoSemBaixa(u, data)})`)
-                .join(", ")}
-              .
-            </div>
-          )}
+          <AvisosDados data={data} />
 
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <KpiCard
@@ -460,7 +453,7 @@ function SpontePage() {
                       tickLine={false}
                       axisLine={false}
                       width={64}
-                      tickFormatter={(v) => formatCompactCurrency(v as number)}
+                      tickFormatter={(v) => eixoReais(v as number)}
                     />
                     <Tooltip
                       contentStyle={chartTooltipStyle}
@@ -564,10 +557,10 @@ function SpontePage() {
             bodyClassName="p-0"
           >
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="[&_td]:whitespace-nowrap">
                 <TableHeader>
                   <TableRow className="border-border/60 hover:bg-transparent">
-                    <TableHead className="text-[11px] uppercase text-muted-foreground">
+                    <TableHead className="sticky left-0 z-10 bg-surface text-[11px] uppercase text-muted-foreground">
                       Unidade
                     </TableHead>
                     <ColunaOrdem
@@ -624,20 +617,22 @@ function SpontePage() {
                         : u.no_consolidado
                           ? formatCurrency(v)
                           : `${formatInt(v)} ${u.moeda ?? ""}`.trim();
+                    // Sem baixa no Sponte, receita e saldo sao parciais: tom apagado.
+                    const parcial = !u.financeiro_em_dia;
                     return (
                       <TableRow key={u.codigo_cliente} className="border-border/40">
-                        <TableCell className="font-medium text-foreground">
+                        <TableCell className="sticky left-0 z-10 bg-surface font-medium text-foreground">
                           <div className="flex items-center gap-2">
                             {u.nome}
                             {!u.no_consolidado && (
-                              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
+                              <span className="whitespace-nowrap rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
                                 fora do total
                               </span>
                             )}
                             {u.ultimo_erro && (
                               <span
                                 title={u.ultimo_erro}
-                                className="rounded bg-danger/15 px-1.5 py-0.5 text-[10px] uppercase text-danger"
+                                className="whitespace-nowrap rounded bg-danger/15 px-1.5 py-0.5 text-[10px] uppercase text-danger"
                               >
                                 erro no sync
                               </span>
@@ -645,14 +640,19 @@ function SpontePage() {
                             {!u.financeiro_em_dia && u.ultimo_sync_ok_em && (
                               <span
                                 title={motivoSemBaixa(u, data)}
-                                className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] uppercase text-warning"
+                                className="whitespace-nowrap rounded bg-warning/15 px-1.5 py-0.5 text-[10px] uppercase text-warning"
                               >
-                                baixa fora do Sponte
+                                sem baixa
                               </span>
                             )}
                           </div>
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">
+                        <TableCell
+                          className={cn(
+                            "text-right tabular-nums",
+                            parcial && "text-muted-foreground",
+                          )}
+                        >
                           {dinheiro(u.receita_alunos)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums text-muted-foreground">
@@ -661,7 +661,11 @@ function SpontePage() {
                         <TableCell
                           className={cn(
                             "text-right tabular-nums",
-                            u.saldo < 0 ? "text-danger" : "text-success",
+                            parcial || u.saldo === 0
+                              ? "text-muted-foreground"
+                              : u.saldo < 0
+                                ? "text-danger"
+                                : "text-success",
                           )}
                         >
                           {dinheiro(u.saldo)}
@@ -747,46 +751,98 @@ function motivoSemBaixa(
   return `só ${formatPercent(u.taxa_baixa_pct)} das parcelas recentes quitadas`;
 }
 
-function SyncStatus({
-  sync,
-  semAcesso,
-}: {
-  sync: ResumoSponte["sync"];
-  semAcesso: ResumoSponte["sem_acesso"];
-}) {
-  const problema = sync.unidades_com_erro > 0 || sync.unidades_sem_sync > 0;
-  return (
-    <div className="space-y-2">
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border px-4 py-2.5 text-xs",
-          problema
-            ? "border-warning/40 bg-warning/10 text-warning"
-            : "border-border/50 bg-surface text-muted-foreground",
-        )}
-      >
-        <span className="flex items-center gap-1.5">
-          <RefreshCw className="h-3.5 w-3.5" />
-          Sponte atualizado em {formatDateTime(sync.ultimo_ciclo_em)}
+/**
+ * Uma linha com o estado da leitura e a contagem de problemas; o detalhe
+ * (quais unidades e por que) fica recolhido para nao empurrar os numeros
+ * para baixo, principalmente no celular.
+ */
+function AvisosDados({ data }: { data: ResumoSponte }) {
+  const { sync, sem_acesso: semAcesso, sem_baixa_recente: semBaixa } = data;
+  const temDetalhe = semAcesso.length > 0 || semBaixa.length > 0;
+  const atencao = sync.unidades_com_erro > 0 || sync.unidades_sem_sync > 0;
+
+  // "codigo nao encontrado no Sponte" -> [Alphaville, Canoas, ...]
+  const porMotivo = new Map<string, string[]>();
+  for (const u of semAcesso) porMotivo.set(u.motivo, [...(porMotivo.get(u.motivo) ?? []), u.nome]);
+
+  const resumo = (
+    <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <span className="flex items-center gap-1.5">
+        <RefreshCw className="h-3.5 w-3.5 text-primary" />
+        Sponte atualizado em {formatDateTime(sync.ultimo_ciclo_em)}
+      </span>
+      <span>{formatInt(sync.unidades)} unidades lidas</span>
+      {sync.unidades_com_erro > 0 && (
+        <span className="text-warning">
+          {formatInt(sync.unidades_com_erro)} falharam na última leitura
         </span>
-        <span>{formatInt(sync.unidades)} unidades lidas</span>
-        {sync.unidades_com_erro > 0 && (
-          <span>
-            {formatInt(sync.unidades_com_erro)} falharam na última leitura (mostrando o dado
-            anterior)
-          </span>
+      )}
+      {sync.unidades_sem_sync > 0 && (
+        <span className="text-warning">
+          {formatInt(sync.unidades_sem_sync)} aguardando a primeira leitura
+        </span>
+      )}
+      {semAcesso.length > 0 && (
+        <span className="flex items-center gap-1 text-warning">
+          <AlertTriangle className="h-3.5 w-3.5" />
+          {formatInt(semAcesso.length)} sem acesso
+        </span>
+      )}
+      {semBaixa.length > 0 && (
+        <span className="flex items-center gap-1 text-warning">
+          <AlertTriangle className="h-3.5 w-3.5" />
+          {formatInt(semBaixa.length)} dão baixa fora do Sponte
+        </span>
+      )}
+    </span>
+  );
+
+  const caixa = cn(
+    "rounded-lg border px-4 py-2.5 text-xs text-muted-foreground",
+    atencao ? "border-warning/40 bg-warning/10" : "border-border/50 bg-surface",
+  );
+
+  if (!temDetalhe) return <div className={caixa}>{resumo}</div>;
+
+  return (
+    <details className={cn(caixa, "group")}>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+        {resumo}
+        <span className="flex shrink-0 items-center gap-1 text-primary">
+          <span className="group-open:hidden">Ver detalhes</span>
+          <span className="hidden group-open:inline">Ocultar</span>
+          <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+        </span>
+      </summary>
+      <div className="mt-3 grid gap-4 border-t border-border/50 pt-3 md:grid-cols-2">
+        {semAcesso.length > 0 && (
+          <div>
+            <p className="font-medium text-foreground">Sem acesso no Sponte · fora dos números</p>
+            <ul className="mt-1.5 space-y-1">
+              {[...porMotivo].map(([motivo, nomes]) => (
+                <li key={motivo}>
+                  <span className="text-foreground">{nomes.join(", ")}</span> — {motivo}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
-        {sync.unidades_sem_sync > 0 && (
-          <span>{formatInt(sync.unidades_sem_sync)} aguardando a primeira leitura</span>
+        {semBaixa.length > 0 && (
+          <div>
+            <p className="font-medium text-foreground">
+              Dão baixa dos pagamentos fora do Sponte · receita menor que a real, sem inadimplência
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {semBaixa.map((u) => (
+                <li key={u.codigo_cliente}>
+                  <span className="text-foreground">{u.nome}</span> — {motivoSemBaixa(u, data)}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
-      {semAcesso.length > 0 && (
-        <div className="rounded-lg border border-border/50 bg-surface px-4 py-2.5 text-xs text-muted-foreground">
-          {formatInt(semAcesso.length)} unidades sem acesso no Sponte, fora dos números:{" "}
-          {semAcesso.map((u) => `${u.nome} (${u.motivo})`).join(", ")}.
-        </div>
-      )}
-    </div>
+    </details>
   );
 }
 

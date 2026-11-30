@@ -315,3 +315,20 @@ test("bi: unidade que o Sponte nunca deixou ler sai do ranking e aparece com o m
     [["Bloqueada", "conta bloqueada no Sponte"], ["Fechada", "código não encontrado no Sponte"]],
   );
 });
+
+test("bi: categorias com grafia diferente entre unidades viram uma so", () => {
+  assert.equal(BI.chaveCategoria("Mensalidades"), BI.chaveCategoria("mensalidade"));
+  assert.equal(BI.chaveCategoria("MATRICULA"), BI.chaveCategoria("Matrícula"));
+  assert.notEqual(BI.chaveCategoria("Matricula + Parcelas"), BI.chaveCategoria("Matrícula"));
+  assert.deepEqual(
+    BI.agruparPorNome([
+      { nome: "Mensalidades", valor: 100 },
+      { nome: "Mensalidade", valor: 30 },
+      { nome: "Apostilas", valor: 50 },
+    ]),
+    [
+      { nome: "Mensalidades", valor: 130 },
+      { nome: "Apostilas", valor: 50 },
+    ],
+  );
+});

@@ -37,9 +37,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           )}
           <main className="flex-1 px-4 py-5 lg:px-6 lg:py-6">{children}</main>
-          <footer className="border-t border-border/40 px-4 py-3 text-[11px] text-muted-foreground lg:px-6">
-            {`Dados atualizados em: ${snapshotLabel} · Snapshot Sankhya`}
-          </footer>
+          {/* O rodape fala do snapshot do Sankhya; telas com fonte propria
+              (Sponte) mostram a propria data de atualizacao no topo. */}
+          {comFiltrosGlobais && (
+            <footer className="border-t border-border/40 px-4 py-3 text-[11px] text-muted-foreground lg:px-6">
+              {`Dados atualizados em: ${snapshotLabel} · Snapshot Sankhya`}
+            </footer>
+          )}
         </SidebarInset>
       </div>
     </SidebarProvider>

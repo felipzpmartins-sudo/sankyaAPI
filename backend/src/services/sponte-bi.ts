@@ -110,6 +110,42 @@ function ultimoDiaDoMes(anoMes: string): string {
   return new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
 }
 
+/**
+ * Chave para juntar categorias que cada unidade cadastra de um jeito:
+ * "Mensalidades" e "Mensalidade", "MATRICULA" e "Matrícula". Tira acento,
+ * caixa, espacos extras e o plural simples (s final) de cada palavra.
+ */
+export function chaveCategoria(nome: string): string {
+  return nome
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((p) => (p.length > 3 && p.endsWith("s") ? p.slice(0, -1) : p))
+    .join(" ");
+}
+
+/** Soma as linhas com a mesma chave; o rotulo e a grafia com mais valor. */
+export function agruparPorNome(linhas: Array<{ nome: string; valor: number }>) {
+  const grupos = new Map<string, { nome: string; maior: number; valor: number }>();
+  for (const l of linhas) {
+    const k = chaveCategoria(l.nome);
+    const g = grupos.get(k);
+    if (!g) grupos.set(k, { nome: l.nome, maior: l.valor, valor: l.valor });
+    else {
+      g.valor += l.valor;
+      if (l.valor > g.maior) {
+        g.maior = l.valor;
+        g.nome = l.nome;
+      }
+    }
+  }
+  return [...grupos.values()]
+    .map(({ nome, valor }) => ({ nome, valor }))
+    .sort((a, b) => b.valor - a.valor);
+}
+
 /** Erro do sync em linguagem de gestor, pelo codigo de retorno do Sponte. */
 export function motivoSemAcesso(erro: string | null): string {
   const codigo = Number(/Sponte (\d+)/.exec(erro ?? "")?.[1]);
@@ -401,7 +437,7 @@ export function resumoSponte(p: ParamsResumo) {
   });
 
   const quebra = (sql: string) =>
-    db.prepare(sql).all(...codigosBRL, p.inicio, fimCaixa) as Array<{ nome: string; valor: number }>;
+    agruparPorNome(db.prepare(sql).all(...codigosBRL, p.inicio, fimCaixa) as Array<{ nome: string; valor: number }>);
   const receita_por_categoria = quebra(
     `SELECT COALESCE(categoria, 'Sem categoria') AS nome, SUM(valor_pago) AS valor FROM sponte_parcelas_receber
       WHERE ${inBRL} AND data_pagamento BETWEEN ? AND ? AND NOT ${CANCELADA} AND NOT ${NAO_OPERACIONAL}
