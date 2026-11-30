@@ -141,6 +141,8 @@ type ResumoSponte = {
     ultimo_pagamento: string | null;
     taxa_baixa_pct: number | null;
   }>;
+  /** Unidades que o Sponte nunca deixou ler; ficam fora do ranking e dos totais. */
+  sem_acesso: Array<{ codigo_cliente: number; nome: string; motivo: string }>;
   sync: {
     ultimo_ciclo_em: string | null;
     ultimo_erro: string | null;
@@ -151,7 +153,12 @@ type ResumoSponte = {
 };
 
 type UnidadesResponse = {
-  unidades: Array<{ codigo_cliente: number; nome: string; ativa: number }>;
+  unidades: Array<{
+    codigo_cliente: number;
+    nome: string;
+    ativa: number;
+    ultimo_sync_ok_em: string | null;
+  }>;
 };
 
 export const Route = createFileRoute("/sponte")({ component: SpontePage });
@@ -280,7 +287,8 @@ function SpontePage() {
             label="Escolas"
             icon={<School className="h-4 w-4 text-primary" />}
             options={(unidades.data?.unidades ?? [])
-              .filter((u) => u.ativa === 1)
+              // So escolas que o Sponte ja deixou ler: as outras nao tem dado.
+              .filter((u) => u.ativa === 1 && u.ultimo_sync_ok_em)
               .map((u) => ({ value: u.codigo_cliente, label: u.nome }))}
             selected={escolas}
             onChange={setEscolas}
@@ -332,7 +340,7 @@ function SpontePage() {
 
       {data && !semDados && (
         <>
-          <SyncStatus sync={data.sync} />
+          <SyncStatus sync={data.sync} semAcesso={data.sem_acesso} />
           {data.sem_baixa_recente.length > 0 && (
             <div className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-2.5 text-xs text-warning">
               Unidades que não dão baixa dos pagamentos no Sponte: a receita delas aparece menor que
@@ -739,27 +747,44 @@ function motivoSemBaixa(
   return `só ${formatPercent(u.taxa_baixa_pct)} das parcelas recentes quitadas`;
 }
 
-function SyncStatus({ sync }: { sync: ResumoSponte["sync"] }) {
+function SyncStatus({
+  sync,
+  semAcesso,
+}: {
+  sync: ResumoSponte["sync"];
+  semAcesso: ResumoSponte["sem_acesso"];
+}) {
   const problema = sync.unidades_com_erro > 0 || sync.unidades_sem_sync > 0;
   return (
-    <div
-      className={cn(
-        "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border px-4 py-2.5 text-xs",
-        problema
-          ? "border-warning/40 bg-warning/10 text-warning"
-          : "border-border/50 bg-surface text-muted-foreground",
-      )}
-    >
-      <span className="flex items-center gap-1.5">
-        <RefreshCw className="h-3.5 w-3.5" />
-        Sponte atualizado em {formatDateTime(sync.ultimo_ciclo_em)}
-      </span>
-      <span>{formatInt(sync.unidades)} unidades</span>
-      {sync.unidades_com_erro > 0 && (
-        <span>{formatInt(sync.unidades_com_erro)} com erro na última leitura</span>
-      )}
-      {sync.unidades_sem_sync > 0 && (
-        <span>{formatInt(sync.unidades_sem_sync)} ainda sem nenhuma leitura completa</span>
+    <div className="space-y-2">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border px-4 py-2.5 text-xs",
+          problema
+            ? "border-warning/40 bg-warning/10 text-warning"
+            : "border-border/50 bg-surface text-muted-foreground",
+        )}
+      >
+        <span className="flex items-center gap-1.5">
+          <RefreshCw className="h-3.5 w-3.5" />
+          Sponte atualizado em {formatDateTime(sync.ultimo_ciclo_em)}
+        </span>
+        <span>{formatInt(sync.unidades)} unidades lidas</span>
+        {sync.unidades_com_erro > 0 && (
+          <span>
+            {formatInt(sync.unidades_com_erro)} falharam na última leitura (mostrando o dado
+            anterior)
+          </span>
+        )}
+        {sync.unidades_sem_sync > 0 && (
+          <span>{formatInt(sync.unidades_sem_sync)} aguardando a primeira leitura</span>
+        )}
+      </div>
+      {semAcesso.length > 0 && (
+        <div className="rounded-lg border border-border/50 bg-surface px-4 py-2.5 text-xs text-muted-foreground">
+          {formatInt(semAcesso.length)} unidades sem acesso no Sponte, fora dos números:{" "}
+          {semAcesso.map((u) => `${u.nome} (${u.motivo})`).join(", ")}.
+        </div>
       )}
     </div>
   );

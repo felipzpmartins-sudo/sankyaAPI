@@ -298,3 +298,20 @@ test("bi: unidade que quita pouco no Sponte fica fora da inadimplencia (taxa de 
   assert.equal(u.inadimplencia_pct, null);
   assert.equal(r.kpis.vencido_aberto, 0);
 });
+
+test("bi: unidade que o Sponte nunca deixou ler sai do ranking e aparece com o motivo", () => {
+  const agora = "2026-11-24T00:00:00.000Z";
+  db.prepare(
+    `INSERT INTO sponte_unidades (codigo_cliente, nome, moeda, ativa, ultimo_erro, ultimo_erro_em, atualizado_em)
+     VALUES (6, 'Fechada', 'BRL', 1, 'GetParcelas: Sponte 24 - Cliente não encontrado', ?, ?),
+            (7, 'Bloqueada', 'BRL', 1, 'GetParcelas [x]: GetParcelas: Sponte 123 - Existem restrições', ?, ?)`,
+  ).run(agora, agora, agora, agora);
+  const r = BI.resumoSponte({
+    inicio: "2026-10-01", fim: "2026-10-31", unidades: { modo: "todas" }, diasAtraso: 30, hoje: "2026-11-24",
+  });
+  assert.equal(r.ranking.some((u) => u.nome === "Fechada" || u.nome === "Bloqueada"), false);
+  assert.deepEqual(
+    r.sem_acesso.map((u) => [u.nome, u.motivo]).sort(),
+    [["Bloqueada", "conta bloqueada no Sponte"], ["Fechada", "código não encontrado no Sponte"]],
+  );
+});

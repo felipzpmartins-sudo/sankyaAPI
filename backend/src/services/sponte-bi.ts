@@ -110,6 +110,15 @@ function ultimoDiaDoMes(anoMes: string): string {
   return new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
 }
 
+/** Erro do sync em linguagem de gestor, pelo codigo de retorno do Sponte. */
+export function motivoSemAcesso(erro: string | null): string {
+  const codigo = Number(/Sponte (\d+)/.exec(erro ?? "")?.[1]);
+  if (codigo === 24) return "código não encontrado no Sponte";
+  if (codigo === 123) return "conta bloqueada no Sponte";
+  if (codigo === 23 || codigo === 25) return "token inválido";
+  return "erro de leitura";
+}
+
 export function listarUnidadesSponte() {
   const unidades = getDb()
     .prepare(
@@ -137,10 +146,14 @@ export function resumoSponte(p: ParamsResumo) {
   const todas = db
     .prepare(`SELECT codigo_cliente, nome, moeda, ativa, ultimo_sync_ok_em, ultimo_erro FROM sponte_unidades`)
     .all() as Unidade[];
-  const selecionadas =
+  const escolhidas =
     p.unidades.modo === "todas"
       ? todas.filter((u) => u.ativa === 1)
       : todas.filter((u) => (p.unidades as { codigos: number[] }).codigos.includes(u.codigo_cliente));
+  // Unidade que nunca foi lida (codigo inexistente, conta bloqueada) nao tem
+  // dado nenhum: sai do ranking e dos totais e aparece so na lista de acesso.
+  const semAcesso = escolhidas.filter((u) => !u.ultimo_sync_ok_em && u.ultimo_erro);
+  const selecionadas = escolhidas.filter((u) => !semAcesso.includes(u));
   const codigos = selecionadas.map((u) => u.codigo_cliente);
   const brl = new Set(selecionadas.filter((u) => u.moeda === "BRL").map((u) => u.codigo_cliente));
 
@@ -431,11 +444,19 @@ export function resumoSponte(p: ParamsResumo) {
         ultimo_pagamento: r.ultimo_pagamento,
         taxa_baixa_pct: r.taxa_baixa_pct,
       })),
+    sem_acesso: semAcesso.map((u) => ({
+      codigo_cliente: u.codigo_cliente,
+      nome: u.nome,
+      motivo: motivoSemAcesso(u.ultimo_erro),
+    })),
     sync: {
       ultimo_ciclo_em: estado?.last_synced_at ?? null,
       ultimo_erro: estado?.last_error ?? null,
+      // Unidades com dado (lidas ao menos uma vez).
       unidades: selecionadas.length,
+      // Ja foram lidas, mas a ultima leitura falhou: o dado delas pode estar velho.
       unidades_com_erro: selecionadas.filter((u) => u.ultimo_erro).length,
+      // Nunca lidas e sem erro registrado: o primeiro ciclo ainda nao chegou nelas.
       unidades_sem_sync: selecionadas.filter((u) => !u.ultimo_sync_ok_em).length,
     },
   };
