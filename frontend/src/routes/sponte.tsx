@@ -67,6 +67,8 @@ type UnidadeResumo = {
   moeda: string | null;
   no_consolidado: boolean;
   /** Falso quando a unidade nao da baixa de pagamento no Sponte ha 60+ dias. */
+  /** Unidade que fechou: fica no ranking pelo historico, com a marca. */
+  fechada: boolean;
   financeiro_em_dia: boolean;
   ultimo_pagamento: string | null;
   /** % quitado das parcelas vencidas ha 30-120 dias; null se poucas parcelas. */
@@ -150,6 +152,8 @@ type ResumoSponte = {
   }>;
   /** Unidades que o Sponte nunca deixou ler; ficam fora do ranking e dos totais. */
   sem_acesso: Array<{ codigo_cliente: number; nome: string; motivo: string }>;
+  /** Unidades que fecharam; com_historico = tem dados lidos (aparecem no ranking). */
+  fechadas: Array<{ codigo_cliente: number; nome: string; com_historico: boolean }>;
   sync: {
     ultimo_ciclo_em: string | null;
     ultimo_erro: string | null;
@@ -165,6 +169,7 @@ type UnidadesResponse = {
     nome: string;
     ativa: number;
     ultimo_sync_ok_em: string | null;
+    fechada: boolean;
   }>;
 };
 
@@ -303,7 +308,10 @@ function SpontePage() {
             options={(unidades.data?.unidades ?? [])
               // So escolas que o Sponte ja deixou ler: as outras nao tem dado.
               .filter((u) => u.ativa === 1 && u.ultimo_sync_ok_em)
-              .map((u) => ({ value: u.codigo_cliente, label: u.nome }))}
+              .map((u) => ({
+                value: u.codigo_cliente,
+                label: u.fechada ? `${u.nome} (fechada)` : u.nome,
+              }))}
             selected={escolas}
             onChange={setEscolas}
             emptyLabel="Todas"
@@ -664,7 +672,15 @@ function SpontePage() {
                                 erro no sync
                               </span>
                             )}
-                            {!u.financeiro_em_dia && u.ultimo_sync_ok_em && (
+                            {u.fechada && (
+                              <span
+                                title="Unidade fechada: os números ficam pelo histórico"
+                                className="whitespace-nowrap rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground"
+                              >
+                                fechada
+                              </span>
+                            )}
+                            {!u.fechada && !u.financeiro_em_dia && u.ultimo_sync_ok_em && (
                               <span
                                 title={motivoSemBaixa(u, data)}
                                 className="whitespace-nowrap rounded bg-warning/15 px-1.5 py-0.5 text-[10px] uppercase text-warning"
@@ -796,8 +812,8 @@ function motivoSemBaixa(
  * para baixo, principalmente no celular.
  */
 function AvisosDados({ data }: { data: ResumoSponte }) {
-  const { sync, sem_acesso: semAcesso, sem_baixa_recente: semBaixa } = data;
-  const temDetalhe = semAcesso.length > 0 || semBaixa.length > 0;
+  const { sync, sem_acesso: semAcesso, sem_baixa_recente: semBaixa, fechadas } = data;
+  const temDetalhe = semAcesso.length > 0 || semBaixa.length > 0 || fechadas.length > 0;
   const atencao = sync.unidades_com_erro > 0 || sync.unidades_sem_sync > 0;
 
   // "codigo nao encontrado no Sponte" -> [Alphaville, Canoas, ...]
@@ -831,6 +847,11 @@ function AvisosDados({ data }: { data: ResumoSponte }) {
         <span className="flex items-center gap-1 text-warning">
           <AlertTriangle className="h-3.5 w-3.5" />
           {formatInt(semBaixa.length)} dão baixa fora do Sponte
+        </span>
+      )}
+      {fechadas.length > 0 && (
+        <span>
+          {formatInt(fechadas.length)} {fechadas.length === 1 ? "fechada" : "fechadas"}
         </span>
       )}
     </span>
@@ -875,6 +896,21 @@ function AvisosDados({ data }: { data: ResumoSponte }) {
               {semBaixa.map((u) => (
                 <li key={u.codigo_cliente}>
                   <span className="text-foreground">{u.nome}</span> — {motivoSemBaixa(u, data)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {fechadas.length > 0 && (
+          <div>
+            <p className="font-medium text-foreground">Unidades fechadas</p>
+            <ul className="mt-1.5 space-y-1">
+              {fechadas.map((u) => (
+                <li key={u.codigo_cliente}>
+                  <span className="text-foreground">{u.nome}</span> —{" "}
+                  {u.com_historico
+                    ? "histórico mantido no ranking"
+                    : "sem dados no Sponte (cliente já removido)"}
                 </li>
               ))}
             </ul>

@@ -1,5 +1,6 @@
 import { getDb } from "../db/connection.js";
 import { getSyncState } from "../sync/state.js";
+import { unidadeFechada } from "../sponte/fechadas.js";
 
 /**
  * BI das unidades My Robot School (dados do Sponte).
@@ -16,8 +17,9 @@ import { getSyncState } from "../sync/state.js";
  *    das quebras e aparece separado em `aportes`. Barra da Tijuca tinha
  *    R$ 600 mil de Capital de Giro lancado como conta a receber.
  *  - Despesas: soma do valor pago das contas a pagar no periodo (ate hoje).
- *    Saldo = receita total - despesas. Muitas unidades nao lancam despesa no
- *    Sponte; a tela avisa.
+ *    So ~5 das 19 unidades lancam despesa no Sponte, entao o saldo so soma
+ *    as unidades com despesa de pelo menos DESPESA_MINIMA_PCT da receita e
+ *    baixa em dia; as outras ficam com saldo nulo.
  *  - Inadimplencia (posicao de HOJE): parcela de aluno com contrato VIGENTE,
  *    nao cancelada, nao quitada, nao renegociada (a divida migrou para as
  *    parcelas novas), com saldo em aberto e vencida ha mais de `diasAtraso`
@@ -35,6 +37,8 @@ import { getSyncState } from "../sync/state.js";
  *  - Saidas: contratos Rescindidos, Cancelados ou Trancados com data de
  *    encerramento no periodo. Encerrado (fim natural do contrato) nao conta.
  *  - Consolidado so soma unidades em reais (moeda BRL).
+ *  - Unidade fechada (sponte/fechadas.ts) continua no BI com o historico e a
+ *    marca `fechada`; nao entra nos avisos de "sem acesso" nem "sem baixa".
  */
 
 export type FiltroUnidades = { modo: "todas" } | { modo: "lista"; codigos: number[] };
@@ -173,8 +177,8 @@ export function listarUnidadesSponte() {
       `SELECT codigo_cliente, nome, empresa, cnpj, moeda, ativa, ultimo_sync_ok_em, ultimo_erro, ultimo_erro_em
          FROM sponte_unidades ORDER BY ativa DESC, nome`,
     )
-    .all();
-  return { unidades };
+    .all() as Array<{ codigo_cliente: number }>;
+  return { unidades: unidades.map((u) => ({ ...u, fechada: unidadeFechada(u.codigo_cliente) })) };
 }
 
 type PorUnidade = Map<number, number>;
@@ -200,8 +204,11 @@ export function resumoSponte(p: ParamsResumo) {
       : todas.filter((u) => (p.unidades as { codigos: number[] }).codigos.includes(u.codigo_cliente));
   // Unidade que nunca foi lida (codigo inexistente, conta bloqueada) nao tem
   // dado nenhum: sai do ranking e dos totais e aparece so na lista de acesso.
-  const semAcesso = escolhidas.filter((u) => !u.ultimo_sync_ok_em && u.ultimo_erro);
-  const selecionadas = escolhidas.filter((u) => !semAcesso.includes(u));
+  // Fechada nunca lida (o Sponte ja apagou o cliente) tambem fica sem dado,
+  // mas aparece como fechada, nao como problema de acesso.
+  const nuncaLidas = escolhidas.filter((u) => !u.ultimo_sync_ok_em && u.ultimo_erro);
+  const semAcesso = nuncaLidas.filter((u) => !unidadeFechada(u.codigo_cliente));
+  const selecionadas = escolhidas.filter((u) => !nuncaLidas.includes(u));
   const codigos = selecionadas.map((u) => u.codigo_cliente);
   const brl = new Set(selecionadas.filter((u) => u.moeda === "BRL").map((u) => u.codigo_cliente));
 
@@ -345,6 +352,7 @@ export function resumoSponte(p: ParamsResumo) {
         nome: u.nome,
         moeda: u.moeda,
         no_consolidado: brl.has(c),
+        fechada: unidadeFechada(c),
         financeiro_em_dia: emDia,
         ultimo_pagamento: ultimoPagamento.get(c) ?? null,
         taxa_baixa_pct: taxaDe(c),
@@ -519,13 +527,18 @@ export function resumoSponte(p: ParamsResumo) {
       .map((r) => ({ codigo_cliente: r.codigo_cliente, nome: r.nome, moeda: r.moeda })),
     taxa_baixa_minima: TAXA_BAIXA_MINIMA,
     sem_baixa_recente: ranking
-      .filter((r) => !r.financeiro_em_dia && r.ultimo_sync_ok_em)
+      // Fechada nao da baixa porque parou de operar: nao e aviso.
+      .filter((r) => !r.financeiro_em_dia && r.ultimo_sync_ok_em && !r.fechada)
       .map((r) => ({
         codigo_cliente: r.codigo_cliente,
         nome: r.nome,
         ultimo_pagamento: r.ultimo_pagamento,
         taxa_baixa_pct: r.taxa_baixa_pct,
       })),
+    // Todas as fechadas escolhidas, lidas (no ranking, com historico) ou nao.
+    fechadas: escolhidas
+      .filter((u) => unidadeFechada(u.codigo_cliente))
+      .map((u) => ({ codigo_cliente: u.codigo_cliente, nome: u.nome, com_historico: !!u.ultimo_sync_ok_em })),
     sem_acesso: semAcesso.map((u) => ({
       codigo_cliente: u.codigo_cliente,
       nome: u.nome,

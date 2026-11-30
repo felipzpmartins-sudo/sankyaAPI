@@ -322,17 +322,47 @@ test("bi: unidade que o Sponte nunca deixou ler sai do ranking e aparece com o m
   const agora = "2026-11-24T00:00:00.000Z";
   db.prepare(
     `INSERT INTO sponte_unidades (codigo_cliente, nome, moeda, ativa, ultimo_erro, ultimo_erro_em, atualizado_em)
-     VALUES (6, 'Fechada', 'BRL', 1, 'GetParcelas: Sponte 24 - Cliente não encontrado', ?, ?),
+     VALUES (6, 'Inexistente', 'BRL', 1, 'GetParcelas: Sponte 24 - Cliente não encontrado', ?, ?),
             (7, 'Bloqueada', 'BRL', 1, 'GetParcelas [x]: GetParcelas: Sponte 123 - Existem restrições', ?, ?)`,
   ).run(agora, agora, agora, agora);
   const r = BI.resumoSponte({
     inicio: "2026-10-01", fim: "2026-10-31", unidades: { modo: "todas" }, diasAtraso: 30, hoje: "2026-11-24",
   });
-  assert.equal(r.ranking.some((u) => u.nome === "Fechada" || u.nome === "Bloqueada"), false);
+  assert.equal(r.ranking.some((u) => u.nome === "Inexistente" || u.nome === "Bloqueada"), false);
   assert.deepEqual(
     r.sem_acesso.map((u) => [u.nome, u.motivo]).sort(),
-    [["Bloqueada", "conta bloqueada no Sponte"], ["Fechada", "código não encontrado no Sponte"]],
+    [["Bloqueada", "conta bloqueada no Sponte"], ["Inexistente", "código não encontrado no Sponte"]],
   );
+});
+
+test("bi: unidade fechada mantem o historico com a marca e sai dos avisos", () => {
+  const agora = "2026-11-24T00:00:00.000Z";
+  // Barra da Tijuca (489435): lida, ultima baixa em set/2026, depois fechou.
+  // Canoas (413382): o Sponte ja apagou o cliente (erro 24).
+  db.prepare(
+    `INSERT INTO sponte_unidades (codigo_cliente, nome, moeda, ativa, ultimo_sync_ok_em, ultimo_erro, ultimo_erro_em, atualizado_em)
+     VALUES (489435, 'Barra da Tijuca', 'BRL', 1, ?, NULL, NULL, ?),
+            (413382, 'My Robot Canoas', 'BRL', 1, NULL, 'GetParcelas: Sponte 24 - Cliente não encontrado', ?, ?)`,
+  ).run(agora, agora, agora, agora);
+  db.prepare(
+    `INSERT INTO sponte_parcelas_receber (codigo_cliente, conta_receber_id, numero_parcela, aluno_id, situacao,
+       vencimento, data_pagamento, valor_parcela, valor_pago, categoria, raw_json, synced_at)
+     VALUES (489435, 1, '1', 90, 'Quitada', '2026-09-05', '2026-09-05', 400, 400, 'Mensalidade', '{}', ?)`,
+  ).run(agora);
+
+  const set = BI.resumoSponte({
+    inicio: "2026-09-01", fim: "2026-09-30", unidades: { modo: "todas" }, diasAtraso: 30, hoje: "2026-11-24",
+  });
+  const barra = set.ranking.find((u) => u.codigo_cliente === 489435)!;
+  assert.equal(barra.fechada, true);
+  assert.equal(barra.receita_alunos, 400); // historico continua contando
+  assert.equal(set.sem_baixa_recente.some((u) => u.codigo_cliente === 489435), false);
+  assert.equal(set.sem_acesso.some((u) => u.codigo_cliente === 413382), false);
+  assert.deepEqual(
+    set.fechadas.map((u) => [u.nome, u.com_historico]).sort(),
+    [["Barra da Tijuca", true], ["My Robot Canoas", false]],
+  );
+  assert.equal(BI.listarUnidadesSponte().unidades.find((u) => u.codigo_cliente === 489435)!.fechada, true);
 });
 
 test("bi: categorias com grafia diferente entre unidades viram uma so", () => {
