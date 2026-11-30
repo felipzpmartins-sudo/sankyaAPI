@@ -77,7 +77,7 @@ type UnidadeResumo = {
   despesas: number;
   /** Lancou alguma despesa no Sponte no periodo. */
   lanca_despesas: boolean;
-  // null quando a unidade nao lancou despesa: o saldo seria so a receita.
+  // null sem despesa completa (abaixo do minimo) ou sem baixa da receita.
   saldo: number | null;
   // null quando financeiro_em_dia e falso: sem baixa, o "vencido" nao e real.
   vencido_aberto: number | null;
@@ -105,10 +105,12 @@ type ResumoSponte = {
     outras_receitas: number;
     aportes: number;
     despesas: number;
-    /** Receita menos despesa so das unidades que lancam despesa; null se nenhuma lanca. */
+    /** Soma do saldo das unidades com despesa completa; null se nenhuma tem. */
     saldo: number | null;
+    unidades_com_saldo: number;
     unidades_com_despesa: number;
     unidades_no_total: number;
+    despesa_minima_pct: number;
     vencido_aberto: number;
     /** Em valor: aberto / tudo que ja venceu dos alunos ativos. */
     inadimplencia_pct: number | null;
@@ -128,7 +130,7 @@ type ResumoSponte = {
     receita: number;
     despesas: number;
     saldo: number | null;
-    unidades_com_despesa: number;
+    unidades_com_saldo: number;
     matriculas_novas: number;
     rematriculas: number;
     saidas: number;
@@ -388,9 +390,10 @@ function SpontePage() {
               value={data.kpis.saldo == null ? "—" : formatCurrency(data.kpis.saldo)}
               hint={
                 data.kpis.saldo == null
-                  ? "Nenhuma unidade lançou despesa no Sponte no período"
-                  : `Receita menos despesa das ${formatInt(data.kpis.unidades_com_despesa)} unidades que lançam despesa`
+                  ? "Nenhuma unidade lançou as despesas completas no Sponte no período"
+                  : `Receita menos despesa das ${formatInt(data.kpis.unidades_com_saldo)} unidades com despesas completas`
               }
+              detail={`Entra no saldo quem lança despesa de pelo menos ${data.kpis.despesa_minima_pct}% da receita e dá baixa no Sponte`}
               tone={
                 data.kpis.saldo == null ? "neutral" : data.kpis.saldo >= 0 ? "success" : "danger"
               }
@@ -449,7 +452,7 @@ function SpontePage() {
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <PanelCard
               title="Receita, despesas e saldo"
-              description="Últimos 12 meses · saldo só das unidades que lançaram despesa no mês"
+              description="Últimos 12 meses · saldo só das unidades com despesas completas no mês"
               bodyClassName="p-0"
             >
               <div className="h-[320px] w-full px-2 py-4">
@@ -698,7 +701,9 @@ function SpontePage() {
                           )}
                           title={
                             u.saldo == null
-                              ? "Sem despesa lançada: o saldo seria só a receita"
+                              ? u.lanca_despesas
+                                ? "Despesa lançada incompleta ou receita sem baixa: fora do saldo"
+                                : "Sem despesa lançada: o saldo seria só a receita"
                               : undefined
                           }
                         >

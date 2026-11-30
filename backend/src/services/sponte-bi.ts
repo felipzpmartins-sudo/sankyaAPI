@@ -74,6 +74,18 @@ const DIAS_SEM_BAIXA = 60;
 const TAXA_BAIXA_MINIMA = 30;
 /** Abaixo disso a taxa nao e calculada (unidade pequena demais para julgar). */
 const MIN_PARCELAS_TAXA = 10;
+/**
+ * Despesa minima (em % da receita da unidade) para a unidade entrar no saldo.
+ * Quem lanca as contas no Sponte fica acima de ~25% (Tatui, Goianesia, Porto
+ * Velho, Piracicaba); Macae lancou 8% em out/2026 e entraria com a receita
+ * quase inteira como saldo.
+ */
+const DESPESA_MINIMA_PCT = 20;
+
+/** Despesa lancada e completa o bastante para o saldo da unidade fazer sentido. */
+function saldoConfiavel(receita: number, despesa: number, emDia: boolean): boolean {
+  return emDia && despesa > 0 && despesa >= (receita * DESPESA_MINIMA_PCT) / 100;
+}
 
 type Unidade = {
   codigo_cliente: number;
@@ -322,9 +334,10 @@ export function resumoSponte(p: ParamsResumo) {
       const c = u.codigo_cliente;
       const emDia = financeiroEmDia(c);
       const receita = v(receitaAlunos, c) + v(outrasReceitas, c);
-      // So ~5 das 19 unidades lancam despesa no Sponte. Sem despesa no periodo,
-      // "saldo" seria a receita inteira: nao mostra.
+      // So ~5 das 19 unidades lancam despesa no Sponte. Sem despesa (ou com
+      // despesa de menos, ou sem baixa da receita), o saldo nao e real: nao mostra.
       const lancaDespesas = v(despesas, c) > 0;
+      const temSaldo = saldoConfiavel(receita, v(despesas, c), emDia);
       // Sem baixa recente, "vencido em aberto" e so falta de baixa: nao mostra.
       const inad = <T>(valor: T) => (emDia ? valor : null);
       return {
@@ -340,7 +353,7 @@ export function resumoSponte(p: ParamsResumo) {
         aportes: v(aportes, c),
         despesas: v(despesas, c),
         lanca_despesas: lancaDespesas,
-        saldo: lancaDespesas ? receita - v(despesas, c) : null,
+        saldo: temSaldo ? receita - v(despesas, c) : null,
         vencido_aberto: inad(v(vencidoAberto, c)),
         inadimplencia_pct: inad(pct(v(vencidoAberto, c), v(vencidoTotal, c))),
         alunos_inadimplentes: inad(v(alunosInadimplentes, c)),
@@ -365,7 +378,7 @@ export function resumoSponte(p: ParamsResumo) {
   const vencidoTotalEmDia = emDiaBRL.reduce((s, r) => s + v(vencidoTotal, r.codigo_cliente), 0);
   // Saldo so das unidades que lancaram despesa no periodo: receita de 19
   // unidades menos despesa de 5 inflava o saldo da rede.
-  const comDespesaBRL = noTotal.filter((r) => r.lanca_despesas);
+  const comDespesaBRL = noTotal.filter((r) => r.saldo !== null);
 
   const kpis = {
     receita_alunos: somaBRL("receita_alunos"),
@@ -374,9 +387,13 @@ export function resumoSponte(p: ParamsResumo) {
     despesas: somaBRL("despesas"),
     saldo:
       comDespesaBRL.length > 0
-        ? soma(comDespesaBRL, "receita_alunos") + soma(comDespesaBRL, "outras_receitas") - somaBRL("despesas")
+        ? soma(comDespesaBRL, "saldo")
         : null,
-    unidades_com_despesa: comDespesaBRL.length,
+    // Unidades que entram no saldo (despesa completa e baixa em dia).
+    unidades_com_saldo: comDespesaBRL.length,
+    // Unidades que lancaram alguma despesa no periodo.
+    unidades_com_despesa: noTotal.filter((r) => r.lanca_despesas).length,
+    despesa_minima_pct: DESPESA_MINIMA_PCT,
     unidades_no_total: noTotal.length,
     vencido_aberto: soma(emDiaBRL, "vencido_aberto"),
     // Percentual em valor: aberto / tudo que ja venceu dos alunos ativos.
@@ -448,15 +465,17 @@ export function resumoSponte(p: ParamsResumo) {
   const serie_mensal = meses.map((mes) => {
     const recUnid = receitaMesUnid.get(mes);
     const despUnid = despesaMesUnid.get(mes);
-    const comDespesa = [...(despUnid?.entries() ?? [])].filter(([, x]) => x > 0).map(([c]) => c);
-    const desp = somaMapa(despUnid);
-    const receitaComDespesa = comDespesa.reduce((s, c) => s + (recUnid?.get(c) ?? 0), 0);
+    // Mesma regra do card: despesa completa no mes e baixa em dia (situacao de hoje).
+    const comSaldo = [...(despUnid?.entries() ?? [])]
+      .filter(([c, d]) => saldoConfiavel(recUnid?.get(c) ?? 0, d, financeiroEmDia(c)))
+      .map(([c]) => c);
+    const saldoMes = comSaldo.reduce((s, c) => s + (recUnid?.get(c) ?? 0) - (despUnid?.get(c) ?? 0), 0);
     return {
       mes,
       receita: somaMapa(recUnid),
-      despesas: desp,
-      saldo: comDespesa.length > 0 ? receitaComDespesa - desp : null,
-      unidades_com_despesa: comDespesa.length,
+      despesas: somaMapa(despUnid),
+      saldo: comSaldo.length > 0 ? saldoMes : null,
+      unidades_com_saldo: comSaldo.length,
       matriculas_novas: novasMes.get(mes) ?? 0,
       rematriculas: rematMes.get(mes) ?? 0,
       saidas: saidasMes.get(mes) ?? 0,

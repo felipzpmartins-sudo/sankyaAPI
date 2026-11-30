@@ -206,6 +206,13 @@ test("bi: receita, despesa, inadimplencia e matriculas com consolidado so em rea
        data_pagamento, valor_parcela, valor_pago, categoria, raw_json, synced_at)
      VALUES (1, 1, '1', 'Quitada', '2026-10-15', '2026-10-15', 150, 150, 'Aluguel', '{}', ?)`,
   ).run(agora);
+  // Criciuma lanca so 10 de despesa (4% da receita de 250): abaixo do minimo,
+  // conta nas despesas mas nao entra no saldo (caso de Macae em out/2026).
+  db.prepare(
+    `INSERT INTO sponte_parcelas_pagar (codigo_cliente, conta_pagar_id, numero_parcela, situacao, vencimento,
+       data_pagamento, valor_parcela, valor_pago, categoria, raw_json, synced_at)
+     VALUES (2, 1, '1', 'Quitada', '2026-10-15', '2026-10-15', 10, 10, 'Energia', '{}', ?)`,
+  ).run(agora);
 
   const mat = db.prepare(
     `INSERT INTO sponte_matriculas (codigo_cliente, contrato_key, aluno_id, situacao_id, tipo_contrato_id,
@@ -230,11 +237,12 @@ test("bi: receita, despesa, inadimplencia e matriculas com consolidado so em rea
   assert.equal(r.kpis.receita_alunos, 550);
   assert.equal(r.kpis.outras_receitas, 100);
   assert.equal(r.kpis.aportes, 5000);
-  assert.equal(r.kpis.despesas, 150);
-  // Saldo so de quem lanca despesa: Londrina (300 + 100 - 150). Criciuma nao
-  // lancou despesa, entao a receita dela (250) fica fora do saldo.
+  assert.equal(r.kpis.despesas, 160);
+  // Saldo so de quem lanca despesa completa: Londrina (300 + 100 - 150).
+  // Criciuma lancou despesa abaixo do minimo: fica fora do saldo.
   assert.equal(r.kpis.saldo, 250);
-  assert.equal(r.kpis.unidades_com_despesa, 1);
+  assert.equal(r.kpis.unidades_com_despesa, 2);
+  assert.equal(r.kpis.unidades_com_saldo, 1);
   assert.equal(r.kpis.unidades_no_total, 3);
   assert.equal(r.ranking.find((u) => u.nome === "Criciuma")!.saldo, null);
   // Corte em 24/10. Alunos com contrato vigente: 10, 11 (Londrina) e 20 (Criciuma).
@@ -268,9 +276,9 @@ test("bi: receita, despesa, inadimplencia e matriculas com consolidado so em rea
 
   const outubro = r.serie_mensal.find((m) => m.mes === "2026-10")!;
   assert.equal(outubro.receita, 650);
-  assert.equal(outubro.despesas, 150);
+  assert.equal(outubro.despesas, 160);
   assert.equal(outubro.saldo, 250);
-  assert.equal(outubro.unidades_com_despesa, 1);
+  assert.equal(outubro.unidades_com_saldo, 1);
   assert.equal(r.serie_mensal.find((m) => m.mes === "2026-09")!.saldo, null);
   assert.equal(r.serie_mensal.length, 12);
   assert.equal(r.receita_por_forma[0].nome, "PIX");
