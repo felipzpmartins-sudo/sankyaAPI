@@ -28,6 +28,7 @@ import {
 } from "recharts";
 
 import { KpiCard } from "@/components/dashboard/KpiCard";
+import { MultiSelect } from "@/components/layout/GlobalFilters";
 import { PanelCard } from "@/components/dashboard/PanelCard";
 import { QueryState } from "@/components/dashboard/QueryState";
 import {
@@ -192,7 +193,9 @@ function SpontePage() {
   const hoje = new Date();
   const [mes, setMes] = useState(String(hoje.getMonth() + 1).padStart(2, "0"));
   const [ano, setAno] = useState(String(hoje.getFullYear()));
-  const [unidade, setUnidade] = useState("todas");
+  // Escolas marcadas no filtro; vazio = todas.
+  const [escolas, setEscolas] = useState<number[]>([]);
+  const unidade = escolas.length > 0 ? [...escolas].sort((a, b) => a - b).join(",") : "todas";
   const [diasAtraso, setDiasAtraso] = useState("30");
   const [ordem, setOrdem] = useState<Ordem>("receita_alunos");
 
@@ -273,27 +276,19 @@ function SpontePage() {
               </SelectContent>
             </Select>
           </div>
-          <div className="flex items-center gap-2 rounded-lg border border-border/50 bg-surface p-1.5 text-sm text-muted-foreground">
-            <School className="ml-1 h-4 w-4 text-primary" />
-            <Select value={unidade} onValueChange={setUnidade}>
-              <SelectTrigger
-                className="h-8 w-[190px] border-0 bg-transparent px-2 shadow-none"
-                aria-label="Unidade"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todas">Todas as unidades</SelectItem>
-                {(unidades.data?.unidades ?? [])
-                  .filter((u) => u.ativa === 1)
-                  .map((u) => (
-                    <SelectItem key={u.codigo_cliente} value={String(u.codigo_cliente)}>
-                      {u.nome}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <MultiSelect
+            label="Escolas"
+            icon={<School className="h-4 w-4 text-primary" />}
+            options={(unidades.data?.unidades ?? [])
+              .filter((u) => u.ativa === 1)
+              .map((u) => ({ value: u.codigo_cliente, label: u.nome }))}
+            selected={escolas}
+            onChange={setEscolas}
+            emptyLabel="Todas"
+            allLabel="Todas"
+            selecionadosLabel="selecionadas"
+            triggerClassName="h-11 rounded-lg border-border/50 px-3"
+          />
           <div className="flex items-center gap-2 rounded-lg border border-border/50 bg-surface p-1.5 text-sm text-muted-foreground">
             <AlertTriangle className="ml-1 h-4 w-4 text-warning" />
             <Select value={diasAtraso} onValueChange={setDiasAtraso}>

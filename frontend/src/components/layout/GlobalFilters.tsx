@@ -9,14 +9,18 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { useFilters } from "@/lib/filters-context";
+import { cn } from "@/lib/utils";
 
-function MultiSelect({
+export function MultiSelect({
   label,
   icon,
   options,
   selected,
   onChange,
   emptyLabel = "Todos",
+  allLabel = "Todos",
+  selecionadosLabel = "selecionados",
+  triggerClassName,
 }: {
   label: string;
   icon: React.ReactNode;
@@ -24,14 +28,18 @@ function MultiSelect({
   selected: number[];
   onChange: (next: number[]) => void;
   emptyLabel?: string;
+  /** Texto quando tudo esta marcado ("Todas" para substantivo feminino). */
+  allLabel?: string;
+  selecionadosLabel?: string;
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const summary =
     selected.length === 0
       ? emptyLabel
       : selected.length === options.length
-        ? "Todos"
-        : `${selected.length} selecionados`;
+        ? allLabel
+        : `${selected.length} ${selecionadosLabel}`;
 
   const toggle = (val: number) =>
     onChange(selected.includes(val) ? selected.filter((v) => v !== val) : [...selected, val]);
@@ -42,7 +50,10 @@ function MultiSelect({
         <Button
           variant="outline"
           size="sm"
-          className="h-9 justify-between gap-2 border-border/70 bg-surface hover:bg-surface-elevated"
+          className={cn(
+            "h-9 justify-between gap-2 border-border/70 bg-surface hover:bg-surface-elevated",
+            triggerClassName,
+          )}
         >
           <span className="flex items-center gap-2 text-muted-foreground">
             {icon}
@@ -67,7 +78,7 @@ function MultiSelect({
               onChange(selected.length === options.length ? [] : options.map((o) => o.value))
             }
           >
-            {selected.length === options.length ? "Limpar" : "Todos"}
+            {selected.length === options.length ? "Limpar" : allLabel}
           </button>
         </div>
         <Separator />
@@ -77,21 +88,18 @@ function MultiSelect({
             e a Root apenas cortava com overflow:hidden — nao havia container
             rolavel, entao a roda do mouse nao fazia efeito. */}
         <div className="max-h-72 overflow-y-auto overscroll-contain p-1 [scrollbar-width:thin]">
-            {options.map((opt) => {
-              const checked = selected.includes(opt.value);
-              return (
-                <label
-                  key={opt.value}
-                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-surface-elevated"
-                >
-                  <Checkbox
-                    checked={checked}
-                    onCheckedChange={() => toggle(opt.value)}
-                  />
-                  <span className="text-foreground">{opt.label}</span>
-                </label>
-              );
-            })}
+          {options.map((opt) => {
+            const checked = selected.includes(opt.value);
+            return (
+              <label
+                key={opt.value}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-surface-elevated"
+              >
+                <Checkbox checked={checked} onCheckedChange={() => toggle(opt.value)} />
+                <span className="text-foreground">{opt.label}</span>
+              </label>
+            );
+          })}
         </div>
       </PopoverContent>
     </Popover>
@@ -112,8 +120,7 @@ export function GlobalFilters() {
       if (emp)
         chips.push({
           label: emp.nome,
-          onRemove: () =>
-            setFilters({ empresas: filters.empresas.filter((c) => c !== codemp) }),
+          onRemove: () => setFilters({ empresas: filters.empresas.filter((c) => c !== codemp) }),
         });
     });
   }
@@ -124,8 +131,7 @@ export function GlobalFilters() {
         if (proj)
           chips.push({
             label: proj.nome,
-            onRemove: () =>
-              setFilters({ projetos: filters.projetos.filter((c) => c !== codproj) }),
+            onRemove: () => setFilters({ projetos: filters.projetos.filter((c) => c !== codproj) }),
           });
       });
     } else {
@@ -135,7 +141,11 @@ export function GlobalFilters() {
       });
     }
   }
-  if (ROTAS_COM_VENDEDOR.has(pathname) && filters.vendedores.length > 0 && filters.vendedores.length < vendedores.length) {
+  if (
+    ROTAS_COM_VENDEDOR.has(pathname) &&
+    filters.vendedores.length > 0 &&
+    filters.vendedores.length < vendedores.length
+  ) {
     const nomes = filters.vendedores
       .map((codvend) => vendedores.find((vendedor) => vendedor.codvend === codvend)?.nome)
       .filter(Boolean);
@@ -165,7 +175,10 @@ export function GlobalFilters() {
         <MultiSelect
           label="Vendedor"
           icon={<UserRound className="h-3.5 w-3.5" />}
-          options={vendedores.map((vendedor) => ({ value: vendedor.codvend, label: vendedor.nome }))}
+          options={vendedores.map((vendedor) => ({
+            value: vendedor.codvend,
+            label: vendedor.nome,
+          }))}
           selected={filters.vendedores}
           onChange={(vendedores) => setFilters({ vendedores })}
         />
