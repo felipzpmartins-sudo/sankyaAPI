@@ -75,7 +75,10 @@ type UnidadeResumo = {
   outras_receitas: number;
   aportes: number;
   despesas: number;
-  saldo: number;
+  /** Lancou alguma despesa no Sponte no periodo. */
+  lanca_despesas: boolean;
+  // null quando a unidade nao lancou despesa: o saldo seria so a receita.
+  saldo: number | null;
   // null quando financeiro_em_dia e falso: sem baixa, o "vencido" nao e real.
   vencido_aberto: number | null;
   inadimplencia_pct: number | null;
@@ -102,10 +105,17 @@ type ResumoSponte = {
     outras_receitas: number;
     aportes: number;
     despesas: number;
-    saldo: number;
+    /** Receita menos despesa so das unidades que lancam despesa; null se nenhuma lanca. */
+    saldo: number | null;
+    unidades_com_despesa: number;
+    unidades_no_total: number;
     vencido_aberto: number;
+    /** Em valor: aberto / tudo que ja venceu dos alunos ativos. */
     inadimplencia_pct: number | null;
     alunos_inadimplentes: number;
+    /** Base da inadimplencia em alunos: ativos das unidades em dia. */
+    alunos_ativos_inad: number;
+    unidades_inad: number;
     vencido_ex_alunos: number;
     ex_alunos_devedores: number;
     alunos_ativos: number;
@@ -117,7 +127,8 @@ type ResumoSponte = {
     mes: string;
     receita: number;
     despesas: number;
-    saldo: number;
+    saldo: number | null;
+    unidades_com_despesa: number;
     matriculas_novas: number;
     rematriculas: number;
     saidas: number;
@@ -233,8 +244,6 @@ function SpontePage() {
   }, [data, ordem]);
 
   const semDados = data && data.sync.unidades === 0;
-  // Muitas unidades lancam despesa fora do Sponte; sem isso o saldo e so receita.
-  const unidadesComDespesa = (data?.ranking ?? []).filter((u) => u.despesas > 0).length;
   const rotuloPeriodo = mes === "ano" ? `Ano de ${ano}` : `${nomeMes(mes)} de ${ano}`;
 
   return (
@@ -365,30 +374,45 @@ function SpontePage() {
             <KpiCard
               label="Despesas pagas"
               value={formatCurrency(data.kpis.despesas)}
-              hint="Contas a pagar quitadas no período"
+              hint={`Lançadas no Sponte por ${formatInt(data.kpis.unidades_com_despesa)} de ${formatInt(data.kpis.unidades_no_total)} unidades`}
+              detail={
+                data.kpis.unidades_com_despesa < data.kpis.unidades_no_total
+                  ? "As demais pagam as contas fora do Sponte"
+                  : undefined
+              }
               tone="warning"
               icon={TrendingDown}
             />
             <KpiCard
               label="Saldo"
-              value={formatCurrency(data.kpis.saldo)}
+              value={data.kpis.saldo == null ? "—" : formatCurrency(data.kpis.saldo)}
               hint={
-                unidadesComDespesa === 0
-                  ? "Sem despesas lançadas no Sponte: é só a receita"
-                  : `Receitas menos despesas · ${unidadesComDespesa} de ${data.ranking.length} unidades lançam despesas no Sponte`
+                data.kpis.saldo == null
+                  ? "Nenhuma unidade lançou despesa no Sponte no período"
+                  : `Receita menos despesa das ${formatInt(data.kpis.unidades_com_despesa)} unidades que lançam despesa`
               }
-              tone={data.kpis.saldo >= 0 ? "success" : "danger"}
+              tone={
+                data.kpis.saldo == null ? "neutral" : data.kpis.saldo >= 0 ? "success" : "danger"
+              }
               icon={Landmark}
             />
             <KpiCard
               label="Inadimplência"
               value={formatPercent(data.kpis.inadimplencia_pct)}
-              hint={`${formatCurrency(data.kpis.vencido_aberto)} de ${formatInt(data.kpis.alunos_inadimplentes)} alunos ativos · atraso de ${data.dias_atraso}+ dias`}
-              detail={
+              // O % e em valor; em alunos o numero e outro, entao os dois aparecem.
+              hint={`Do valor vencido há ${data.dias_atraso}+ dias · ${formatCurrency(data.kpis.vencido_aberto)} em aberto`}
+              detail={[
+                `${formatInt(data.kpis.alunos_inadimplentes)} de ${formatInt(data.kpis.alunos_ativos_inad)} alunos ativos${
+                  data.kpis.alunos_ativos_inad > 0
+                    ? ` (${formatPercent((data.kpis.alunos_inadimplentes / data.kpis.alunos_ativos_inad) * 100)})`
+                    : ""
+                } em ${formatInt(data.kpis.unidades_inad)} unidades`,
                 data.kpis.vencido_ex_alunos > 0
-                  ? `Fora do %: ${formatCurrency(data.kpis.vencido_ex_alunos)} em aberto de ${formatInt(data.kpis.ex_alunos_devedores)} ex-alunos`
-                  : "Posição de hoje"
-              }
+                  ? `ex-alunos fora do %: ${formatCurrency(data.kpis.vencido_ex_alunos)}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
               tone={(data.kpis.inadimplencia_pct ?? 0) >= 10 ? "danger" : "warning"}
               icon={AlertTriangle}
             />
@@ -425,7 +449,7 @@ function SpontePage() {
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <PanelCard
               title="Receita, despesas e saldo"
-              description="Últimos 12 meses, unidades em reais"
+              description="Últimos 12 meses · saldo só das unidades que lançaram despesa no mês"
               bodyClassName="p-0"
             >
               <div className="h-[320px] w-full px-2 py-4">
@@ -655,18 +679,28 @@ function SpontePage() {
                         >
                           {dinheiro(u.receita_alunos)}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums text-muted-foreground">
-                          {dinheiro(u.despesas)}
+                        <TableCell
+                          className="text-right tabular-nums text-muted-foreground"
+                          title={
+                            u.lanca_despesas ? undefined : "Não lançou despesa no Sponte no período"
+                          }
+                        >
+                          {u.lanca_despesas ? dinheiro(u.despesas) : "—"}
                         </TableCell>
                         <TableCell
                           className={cn(
                             "text-right tabular-nums",
-                            parcial || u.saldo === 0
+                            parcial || u.saldo == null || u.saldo === 0
                               ? "text-muted-foreground"
                               : u.saldo < 0
                                 ? "text-danger"
                                 : "text-success",
                           )}
+                          title={
+                            u.saldo == null
+                              ? "Sem despesa lançada: o saldo seria só a receita"
+                              : undefined
+                          }
                         >
                           {dinheiro(u.saldo)}
                         </TableCell>

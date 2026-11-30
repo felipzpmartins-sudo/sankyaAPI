@@ -231,12 +231,20 @@ test("bi: receita, despesa, inadimplencia e matriculas com consolidado so em rea
   assert.equal(r.kpis.outras_receitas, 100);
   assert.equal(r.kpis.aportes, 5000);
   assert.equal(r.kpis.despesas, 150);
-  assert.equal(r.kpis.saldo, 500);
+  // Saldo so de quem lanca despesa: Londrina (300 + 100 - 150). Criciuma nao
+  // lancou despesa, entao a receita dela (250) fica fora do saldo.
+  assert.equal(r.kpis.saldo, 250);
+  assert.equal(r.kpis.unidades_com_despesa, 1);
+  assert.equal(r.kpis.unidades_no_total, 3);
+  assert.equal(r.ranking.find((u) => u.nome === "Criciuma")!.saldo, null);
   // Corte em 24/10. Alunos com contrato vigente: 10, 11 (Londrina) e 20 (Criciuma).
   // Em aberto deles: a parcela de 20/09 do aluno 11. Venceu ate o corte para eles: 300 + 200 + 250 = 750.
   assert.equal(r.kpis.vencido_aberto, 200);
   assert.equal(Math.round(r.kpis.inadimplencia_pct! * 100) / 100, Math.round((200 / 750) * 100 * 100) / 100);
   assert.equal(r.kpis.alunos_inadimplentes, 1);
+  // Base em alunos: ativos das unidades em dia (Londrina 10 e 11, Criciuma 20); Parada fica fora.
+  assert.equal(r.kpis.alunos_ativos_inad, 3);
+  assert.equal(r.kpis.unidades_inad, 2);
   assert.equal(r.kpis.vencido_ex_alunos, 120);
   assert.equal(r.kpis.ex_alunos_devedores, 1);
   assert.equal(r.kpis.alunos_ativos, 4);
@@ -261,6 +269,9 @@ test("bi: receita, despesa, inadimplencia e matriculas com consolidado so em rea
   const outubro = r.serie_mensal.find((m) => m.mes === "2026-10")!;
   assert.equal(outubro.receita, 650);
   assert.equal(outubro.despesas, 150);
+  assert.equal(outubro.saldo, 250);
+  assert.equal(outubro.unidades_com_despesa, 1);
+  assert.equal(r.serie_mensal.find((m) => m.mes === "2026-09")!.saldo, null);
   assert.equal(r.serie_mensal.length, 12);
   assert.equal(r.receita_por_forma[0].nome, "PIX");
 

@@ -322,6 +322,9 @@ export function resumoSponte(p: ParamsResumo) {
       const c = u.codigo_cliente;
       const emDia = financeiroEmDia(c);
       const receita = v(receitaAlunos, c) + v(outrasReceitas, c);
+      // So ~5 das 19 unidades lancam despesa no Sponte. Sem despesa no periodo,
+      // "saldo" seria a receita inteira: nao mostra.
+      const lancaDespesas = v(despesas, c) > 0;
       // Sem baixa recente, "vencido em aberto" e so falta de baixa: nao mostra.
       const inad = <T>(valor: T) => (emDia ? valor : null);
       return {
@@ -336,7 +339,8 @@ export function resumoSponte(p: ParamsResumo) {
         outras_receitas: v(outrasReceitas, c),
         aportes: v(aportes, c),
         despesas: v(despesas, c),
-        saldo: receita - v(despesas, c),
+        lanca_despesas: lancaDespesas,
+        saldo: lancaDespesas ? receita - v(despesas, c) : null,
         vencido_aberto: inad(v(vencidoAberto, c)),
         inadimplencia_pct: inad(pct(v(vencidoAberto, c), v(vencidoTotal, c))),
         alunos_inadimplentes: inad(v(alunosInadimplentes, c)),
@@ -359,17 +363,28 @@ export function resumoSponte(p: ParamsResumo) {
   const somaBRL = (campo: keyof Linha) => soma(noTotal, campo);
   const emDiaBRL = noTotal.filter((r) => r.financeiro_em_dia);
   const vencidoTotalEmDia = emDiaBRL.reduce((s, r) => s + v(vencidoTotal, r.codigo_cliente), 0);
-  const receitaTotal = somaBRL("receita_alunos") + somaBRL("outras_receitas");
+  // Saldo so das unidades que lancaram despesa no periodo: receita de 19
+  // unidades menos despesa de 5 inflava o saldo da rede.
+  const comDespesaBRL = noTotal.filter((r) => r.lanca_despesas);
 
   const kpis = {
     receita_alunos: somaBRL("receita_alunos"),
     outras_receitas: somaBRL("outras_receitas"),
     aportes: somaBRL("aportes"),
     despesas: somaBRL("despesas"),
-    saldo: receitaTotal - somaBRL("despesas"),
+    saldo:
+      comDespesaBRL.length > 0
+        ? soma(comDespesaBRL, "receita_alunos") + soma(comDespesaBRL, "outras_receitas") - somaBRL("despesas")
+        : null,
+    unidades_com_despesa: comDespesaBRL.length,
+    unidades_no_total: noTotal.length,
     vencido_aberto: soma(emDiaBRL, "vencido_aberto"),
+    // Percentual em valor: aberto / tudo que ja venceu dos alunos ativos.
     inadimplencia_pct: pct(soma(emDiaBRL, "vencido_aberto"), vencidoTotalEmDia),
     alunos_inadimplentes: soma(emDiaBRL, "alunos_inadimplentes"),
+    // Base da inadimplencia em alunos: so os ativos das unidades em dia.
+    alunos_ativos_inad: soma(emDiaBRL, "alunos_ativos"),
+    unidades_inad: emDiaBRL.length,
     vencido_ex_alunos: soma(emDiaBRL, "vencido_ex_alunos"),
     ex_alunos_devedores: soma(emDiaBRL, "ex_alunos_devedores"),
     alunos_ativos: somaBRL("alunos_ativos"),
@@ -395,18 +410,26 @@ export function resumoSponte(p: ParamsResumo) {
         r.v ?? 0,
       ]),
     );
-  const receitaMes = porMes(
-    `SELECT substr(data_pagamento, 1, 7) AS mes, SUM(valor_pago) AS v FROM sponte_parcelas_receber
-      WHERE ${inBRL} AND data_pagamento BETWEEN ? AND ? AND NOT ${CANCELADA} AND NOT ${NAO_OPERACIONAL}
-      GROUP BY mes`,
-    fimSerieCaixa,
-  );
-  const despesaMes = porMes(
-    `SELECT substr(data_pagamento, 1, 7) AS mes, SUM(valor_pago) AS v FROM sponte_parcelas_pagar
-      WHERE ${inBRL} AND data_pagamento BETWEEN ? AND ? AND NOT ${CANCELADA} AND NOT ${NAO_OPERACIONAL}
-      GROUP BY mes`,
-    fimSerieCaixa,
-  );
+  // Caixa por mes e por unidade: o saldo do mes so usa a receita das unidades
+  // que lancaram despesa naquele mes.
+  const caixaMes = (tabela: string) => {
+    const linhas = db
+      .prepare(
+        `SELECT substr(data_pagamento, 1, 7) AS mes, codigo_cliente, SUM(valor_pago) AS v FROM ${tabela}
+          WHERE ${inBRL} AND data_pagamento BETWEEN ? AND ? AND NOT ${CANCELADA} AND NOT ${NAO_OPERACIONAL}
+          GROUP BY mes, codigo_cliente`,
+      )
+      .all(...codigosBRL, iniSerie, fimSerieCaixa) as Array<{ mes: string; codigo_cliente: number; v: number }>;
+    const m = new Map<string, Map<number, number>>();
+    for (const l of linhas) {
+      if (!m.has(l.mes)) m.set(l.mes, new Map());
+      m.get(l.mes)!.set(l.codigo_cliente, l.v ?? 0);
+    }
+    return m;
+  };
+  const receitaMesUnid = caixaMes("sponte_parcelas_receber");
+  const despesaMesUnid = caixaMes("sponte_parcelas_pagar");
+  const somaMapa = (m?: Map<number, number>) => [...(m?.values() ?? [])].reduce((s, x) => s + x, 0);
   const novasMes = porMes(
     `SELECT substr(data_matricula, 1, 7) AS mes, COUNT(*) AS v FROM sponte_matriculas
       WHERE ${inBRL} AND data_matricula BETWEEN ? AND ?
@@ -423,13 +446,17 @@ export function resumoSponte(p: ParamsResumo) {
         AND situacao_id IN (${SAIDA_SITUACOES.join(",")}) GROUP BY mes`,
   );
   const serie_mensal = meses.map((mes) => {
-    const receita = receitaMes.get(mes) ?? 0;
-    const desp = despesaMes.get(mes) ?? 0;
+    const recUnid = receitaMesUnid.get(mes);
+    const despUnid = despesaMesUnid.get(mes);
+    const comDespesa = [...(despUnid?.entries() ?? [])].filter(([, x]) => x > 0).map(([c]) => c);
+    const desp = somaMapa(despUnid);
+    const receitaComDespesa = comDespesa.reduce((s, c) => s + (recUnid?.get(c) ?? 0), 0);
     return {
       mes,
-      receita,
+      receita: somaMapa(recUnid),
       despesas: desp,
-      saldo: receita - desp,
+      saldo: comDespesa.length > 0 ? receitaComDespesa - desp : null,
+      unidades_com_despesa: comDespesa.length,
       matriculas_novas: novasMes.get(mes) ?? 0,
       rematriculas: rematMes.get(mes) ?? 0,
       saidas: saidasMes.get(mes) ?? 0,
