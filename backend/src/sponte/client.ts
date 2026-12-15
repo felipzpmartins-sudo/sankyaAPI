@@ -21,6 +21,9 @@ const METODOS = {
   GetParcelas: ["sParametrosBusca"],
   GetParcelasPagar: ["sParametrosBusca"],
   GetMatriculas: ["sParametrosBusca"],
+  // Cadastro do aluno. Traz CPF, endereco e senha do portal: o sync so usa o
+  // AlunoID e descarta o resto antes de gravar.
+  GetAlunos: ["sParametrosBusca"],
   GetCategoriasDespesas: [],
   GetFormasCobrancas: [],
   GetSituacoesAlunos: [],

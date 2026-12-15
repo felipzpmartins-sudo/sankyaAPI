@@ -592,6 +592,23 @@ CREATE TABLE IF NOT EXISTS sponte_matriculas (
 CREATE INDEX IF NOT EXISTS idx_sponte_matriculas_datas
   ON sponte_matriculas(data_matricula, data_encerramento);
 
+-- Alunos com a situacao "Ativo" no cadastro do Sponte (GetAlunos com
+-- SituacaoAlunoID=-1): e o numero de ativos que a escola ve no Sponte. So o
+-- ID fica aqui; CPF, endereco e senha do portal sao descartados no sync.
+CREATE TABLE IF NOT EXISTS sponte_alunos_ativos (
+  codigo_cliente  INTEGER NOT NULL,
+  aluno_id        INTEGER NOT NULL,
+  synced_at       TEXT NOT NULL,
+  PRIMARY KEY (codigo_cliente, aluno_id)
+);
+
+-- Quando a lista de ativos de cada unidade foi lida. Unidade sem linha aqui
+-- (antes do primeiro ciclo) conta os ativos pelo contrato vigente.
+CREATE TABLE IF NOT EXISTS sponte_alunos_leitura (
+  codigo_cliente  INTEGER PRIMARY KEY,
+  lido_em         TEXT NOT NULL
+);
+
 -- Log de cada chamada ao Sponte, para rastrear qualquer numero ate a origem.
 CREATE TABLE IF NOT EXISTS sponte_sync_log (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -269,6 +269,40 @@ async function syncMatriculas(ctx: Contexto, hoje: string): Promise<number> {
   return total;
 }
 
+/**
+ * Alunos ativos pelo cadastro do Sponte (SituacaoAlunoID=-1, "Ativo"): e o
+ * numero que a escola ve no Sponte. So o contrato vigente nao basta: em
+ * Tatui (dez/2026) 135 alunos inativos no cadastro seguiam com contrato de
+ * aula livre "Vigente" e sem data de termino, e o BI contava 223 ativos
+ * contra 89 do Sponte.
+ *
+ * GetAlunos devolve o cadastro inteiro (CPF, endereco, senha do portal).
+ * Daqui so sai o AlunoID; o resto nao e gravado nem logado.
+ */
+async function syncAlunosAtivos(ctx: Contexto): Promise<number> {
+  const itens = await chamar(ctx, "GetAlunos", "SituacaoAlunoID=-1");
+  if (!itens) return 0;
+  const ids = [
+    ...new Set(
+      itens.map((i) => inteiro(i.AlunoID)).filter((n): n is number => n !== null && n > 0),
+    ),
+  ];
+  const db = getDb();
+  const c = ctx.unidade.codigoCliente;
+  db.transaction(() => {
+    db.prepare(`DELETE FROM sponte_alunos_ativos WHERE codigo_cliente = ?`).run(c);
+    const ins = db.prepare(
+      `INSERT INTO sponte_alunos_ativos (codigo_cliente, aluno_id, synced_at) VALUES (?, ?, ?)`,
+    );
+    for (const id of ids) ins.run(c, id, ctx.agora);
+    db.prepare(
+      `INSERT INTO sponte_alunos_leitura (codigo_cliente, lido_em) VALUES (?, ?)
+       ON CONFLICT(codigo_cliente) DO UPDATE SET lido_em = excluded.lido_em`,
+    ).run(c, ctx.agora);
+  })();
+  return ids.length;
+}
+
 // ---------------------------------------------------------------------------
 // Orquestracao
 // ---------------------------------------------------------------------------
@@ -280,6 +314,7 @@ export type ResultadoUnidade = {
   receber: number;
   pagar: number;
   matriculas: number;
+  alunosAtivos: number;
   erros: string[];
 };
 
@@ -292,12 +327,14 @@ export async function syncUnidade(unidade: UnidadeSponte, hoje = isoDia(new Date
     receber: 0,
     pagar: 0,
     matriculas: 0,
+    alunosAtivos: 0,
     erros: ctx.erros,
   };
   try {
     res.receber = await syncContas("receber", ctx, hoje);
     res.pagar = await syncContas("pagar", ctx, hoje);
     res.matriculas = await syncMatriculas(ctx, hoje);
+    res.alunosAtivos = await syncAlunosAtivos(ctx);
   } catch (err) {
     ctx.erros.push(err instanceof Error ? err.message : String(err));
   }
@@ -339,7 +376,7 @@ export async function syncSponte(opts: { codigos?: number[] } = {}): Promise<Res
       const r = await syncUnidade(unidade);
       resultados.push(r);
       logger[r.ok ? "info" : "warn"](
-        { unidade: r.nome, codigo: r.codigoCliente, receber: r.receber, pagar: r.pagar, matriculas: r.matriculas, erros: r.erros.length, ms: Date.now() - inicio },
+        { unidade: r.nome, codigo: r.codigoCliente, receber: r.receber, pagar: r.pagar, matriculas: r.matriculas, alunosAtivos: r.alunosAtivos, erros: r.erros.length, ms: Date.now() - inicio },
         "sync sponte unidade",
       );
     }

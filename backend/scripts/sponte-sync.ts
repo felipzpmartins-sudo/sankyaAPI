@@ -75,6 +75,7 @@ console.table(
     receber: r.receber,
     pagar: r.pagar,
     matriculas: r.matriculas,
+    ativos: r.alunosAtivos,
     erros: r.erros.length,
   })),
 );

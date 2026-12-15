@@ -87,13 +87,24 @@ type UnidadeResumo = {
   alunos_inadimplentes: number | null;
   vencido_ex_alunos: number | null;
   ex_alunos_devedores: number | null;
+  /** Situacao "Ativo" no cadastro do Sponte (ou contrato vigente, se o cadastro nao foi lido). */
   alunos_ativos: number;
+  ativos_pelo_cadastro: boolean;
+  alunos_contrato_vigente: number;
+  /** Inativos no cadastro com contrato ainda vigente; null sem cadastro lido. */
+  contratos_abertos_inativos: number | null;
+  /** Tem alguma parcela a receber no historico do Sponte. */
+  lanca_financeiro: boolean;
+  contas: { receber: ContasPorFaixa; pagar: ContasPorFaixa };
   matriculas_novas: number;
   rematriculas: number;
   saidas: number;
   ultimo_sync_ok_em: string | null;
   ultimo_erro: string | null;
 };
+
+type FaixaConta = "a_vencer" | "ate_29" | "de_30_59" | "de_60_89" | "de_90";
+type ContasPorFaixa = Record<FaixaConta, { valor: number; parcelas: number }>;
 
 type Fatia = { nome: string; valor: number };
 
@@ -123,6 +134,14 @@ type ResumoSponte = {
     vencido_ex_alunos: number;
     ex_alunos_devedores: number;
     alunos_ativos: number;
+    alunos_contrato_vigente: number;
+    contratos_abertos_inativos: number;
+    contas: {
+      /** So unidades que dao baixa no Sponte. */
+      receber: ContasPorFaixa;
+      pagar: ContasPorFaixa;
+      receber_fora_do_total: string[];
+    };
     matriculas_novas: number;
     rematriculas: number;
     saidas: { total: number; rescindidos: number; cancelados: number; trancados: number };
@@ -154,6 +173,12 @@ type ResumoSponte = {
   sem_acesso: Array<{ codigo_cliente: number; nome: string; motivo: string }>;
   /** Unidades que fecharam; com_historico = tem dados lidos (aparecem no ranking). */
   fechadas: Array<{ codigo_cliente: number; nome: string; com_historico: boolean }>;
+  /** Lidas, abertas e sem nenhuma parcela a receber: nao usam o financeiro do Sponte. */
+  sem_lancamento: Array<{ codigo_cliente: number; nome: string; alunos_ativos: number }>;
+  /** Em operacao, mas fora do Sponte (sem dado no BI). */
+  fora_do_sponte: Array<{ nome: string; observacao?: string }>;
+  /** Alunos inativos no cadastro com contrato ainda vigente. */
+  contratos_abertos: Array<{ codigo_cliente: number; nome: string; alunos: number }>;
   sync: {
     ultimo_ciclo_em: string | null;
     ultimo_erro: string | null;
@@ -310,7 +335,7 @@ function SpontePage() {
               .filter((u) => u.ativa === 1 && u.ultimo_sync_ok_em)
               .map((u) => ({
                 value: u.codigo_cliente,
-                label: u.fechada ? `${u.nome} (fechada)` : u.nome,
+                label: u.fechada ? `${u.nome} (sem dados)` : u.nome,
               }))}
             selected={escolas}
             onChange={setEscolas}
@@ -323,7 +348,7 @@ function SpontePage() {
             <AlertTriangle className="ml-1 h-4 w-4 text-warning" />
             <Select value={diasAtraso} onValueChange={setDiasAtraso}>
               <SelectTrigger
-                className="h-8 w-[150px] border-0 bg-transparent px-2 shadow-none"
+                className="h-8 w-[170px] border-0 bg-transparent px-2 shadow-none"
                 aria-label="Atraso para inadimplência"
               >
                 <SelectValue />
@@ -430,7 +455,12 @@ function SpontePage() {
             <KpiCard
               label="Alunos ativos"
               value={formatInt(data.kpis.alunos_ativos)}
-              hint="Com contrato vigente hoje"
+              hint="Situação Ativo no cadastro do Sponte, hoje"
+              detail={
+                data.kpis.contratos_abertos_inativos > 0
+                  ? `${formatInt(data.kpis.contratos_abertos_inativos)} inativos ainda com contrato aberto (fora da conta)`
+                  : undefined
+              }
               tone="primary"
               icon={GraduationCap}
             />
@@ -674,20 +704,31 @@ function SpontePage() {
                             )}
                             {u.fechada && (
                               <span
-                                title="Unidade fechada: os números ficam pelo histórico"
+                                title="Sem dados no Sponte: os números ficam pelo histórico"
                                 className="whitespace-nowrap rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground"
                               >
-                                fechada
+                                sem dados
                               </span>
                             )}
-                            {!u.fechada && !u.financeiro_em_dia && u.ultimo_sync_ok_em && (
+                            {!u.fechada && !u.lanca_financeiro && u.ultimo_sync_ok_em && (
                               <span
-                                title={motivoSemBaixa(u, data)}
+                                title="Nenhuma mensalidade lançada no Sponte: só as matrículas"
                                 className="whitespace-nowrap rounded bg-warning/15 px-1.5 py-0.5 text-[10px] uppercase text-warning"
                               >
-                                sem baixa
+                                não lança
                               </span>
                             )}
+                            {!u.fechada &&
+                              u.lanca_financeiro &&
+                              !u.financeiro_em_dia &&
+                              u.ultimo_sync_ok_em && (
+                                <span
+                                  title={motivoSemBaixa(u, data)}
+                                  className="whitespace-nowrap rounded bg-warning/15 px-1.5 py-0.5 text-[10px] uppercase text-warning"
+                                >
+                                  sem baixa
+                                </span>
+                              )}
                           </div>
                         </TableCell>
                         <TableCell
@@ -739,8 +780,24 @@ function SpontePage() {
                         >
                           {formatPercent(u.inadimplencia_pct)}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">
+                        <TableCell
+                          className="text-right tabular-nums"
+                          title={
+                            u.ativos_pelo_cadastro
+                              ? `Ativos no cadastro do Sponte. Com contrato vigente: ${formatInt(u.alunos_contrato_vigente)}${
+                                  (u.contratos_abertos_inativos ?? 0) > 0
+                                    ? ` (${formatInt(u.contratos_abertos_inativos)} já inativos)`
+                                    : ""
+                                }`
+                              : "Pelo contrato vigente: o cadastro ainda não foi lido"
+                          }
+                        >
                           {formatInt(u.alunos_ativos)}
+                          {(u.contratos_abertos_inativos ?? 0) > 0 && (
+                            <span className="ml-1 text-[10px] text-warning">
+                              +{formatInt(u.contratos_abertos_inativos)}
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {formatInt(u.matriculas_novas)} + {formatInt(u.rematriculas)}
@@ -771,6 +828,8 @@ function SpontePage() {
             )}
           </PanelCard>
 
+          <QuadroContas key={diasAtraso} data={data} faixaInicial={diasAtraso} />
+
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <PanelCard title="Receita por categoria" description={rotuloPeriodo}>
               <ListaBarras itens={data.receita_por_categoria} cor="bg-chart-1" />
@@ -786,9 +845,239 @@ function SpontePage() {
               />
             </PanelCard>
           </div>
+
+          <ComoCalculamos data={data} />
         </>
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Contas a receber e a pagar (posicao de hoje)
+// ---------------------------------------------------------------------------
+
+/** Opcao do filtro -> faixas de atraso somadas. "a_vencer" = sem atraso. */
+const FAIXAS_DO_FILTRO: Record<string, FaixaConta[]> = {
+  a_vencer: ["a_vencer"],
+  "1": ["ate_29", "de_30_59", "de_60_89", "de_90"],
+  "30": ["de_30_59", "de_60_89", "de_90"],
+  "60": ["de_60_89", "de_90"],
+  "90": ["de_90"],
+};
+const ROTULO_FILTRO_CONTAS: Record<string, string> = {
+  a_vencer: "Sem atraso (a vencer)",
+  "1": "Atrasadas 1+ dia",
+  "30": "Atrasadas 30+ dias",
+  "60": "Atrasadas 60+ dias",
+  "90": "Atrasadas 90+ dias",
+};
+
+function somaFaixas(c: ContasPorFaixa, faixas: FaixaConta[]) {
+  return faixas.reduce(
+    (s, f) => ({ valor: s.valor + c[f].valor, parcelas: s.parcelas + c[f].parcelas }),
+    { valor: 0, parcelas: 0 },
+  );
+}
+
+function QuadroContas({ data, faixaInicial }: { data: ResumoSponte; faixaInicial: string }) {
+  const [filtro, setFiltro] = useState(faixaInicial in FAIXAS_DO_FILTRO ? faixaInicial : "30");
+  const faixas = FAIXAS_DO_FILTRO[filtro];
+  const linhas = data.ranking
+    .filter((u) => u.no_consolidado)
+    .map((u) => ({
+      u,
+      receber: somaFaixas(u.contas.receber, faixas),
+      pagar: somaFaixas(u.contas.pagar, faixas),
+      // Sem baixa no Sponte, o "a receber" ja foi recebido por fora.
+      receberConfiavel: u.financeiro_em_dia,
+    }))
+    .filter((l) => l.receber.valor > 0 || l.pagar.valor > 0)
+    // Quem da baixa primeiro; o a receber de quem nao da (riscado) vai para o fim.
+    .sort(
+      (a, b) =>
+        Number(b.receberConfiavel) - Number(a.receberConfiavel) ||
+        b.receber.valor - a.receber.valor ||
+        b.pagar.valor - a.pagar.valor,
+    );
+  const totalReceber = somaFaixas(data.kpis.contas.receber, faixas);
+  const totalPagar = somaFaixas(data.kpis.contas.pagar, faixas);
+  const atrasadas = filtro !== "a_vencer";
+
+  return (
+    <PanelCard
+      title="Contas a receber e a pagar"
+      description="Posição de hoje, não depende do mês escolhido · valor em aberto no Sponte"
+      bodyClassName="p-0"
+      action={
+        <Select value={filtro} onValueChange={setFiltro}>
+          <SelectTrigger className="h-8 w-[190px]" aria-label="Situação das contas">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {Object.entries(ROTULO_FILTRO_CONTAS).map(([v, rotulo]) => (
+              <SelectItem key={v} value={v}>
+                {rotulo}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      }
+    >
+      <div className="grid grid-cols-2 gap-px border-b border-border/50 bg-border/40 md:grid-cols-2">
+        <div className="bg-surface px-5 py-3">
+          <p className="text-[11px] uppercase text-muted-foreground">
+            A receber · {ROTULO_FILTRO_CONTAS[filtro].toLowerCase()}
+          </p>
+          <p className={cn("text-xl font-semibold tabular-nums", atrasadas && "text-danger")}>
+            {formatCurrency(totalReceber.valor)}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {formatInt(totalReceber.parcelas)} parcelas
+          </p>
+        </div>
+        <div className="bg-surface px-5 py-3">
+          <p className="text-[11px] uppercase text-muted-foreground">
+            A pagar · {ROTULO_FILTRO_CONTAS[filtro].toLowerCase()}
+          </p>
+          <p className={cn("text-xl font-semibold tabular-nums", atrasadas && "text-warning")}>
+            {formatCurrency(totalPagar.valor)}
+          </p>
+          <p className="text-xs text-muted-foreground">{formatInt(totalPagar.parcelas)} parcelas</p>
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <Table className="[&_td]:whitespace-nowrap">
+          <TableHeader>
+            <TableRow className="border-border/60 hover:bg-transparent">
+              <TableHead className="text-[11px] uppercase text-muted-foreground">Unidade</TableHead>
+              <TableHead className="text-right text-[11px] uppercase text-muted-foreground">
+                A receber
+              </TableHead>
+              <TableHead className="text-right text-[11px] uppercase text-muted-foreground">
+                Parcelas
+              </TableHead>
+              <TableHead className="text-right text-[11px] uppercase text-muted-foreground">
+                A pagar
+              </TableHead>
+              <TableHead className="text-right text-[11px] uppercase text-muted-foreground">
+                Parcelas
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {linhas.map(({ u, receber, pagar, receberConfiavel }) => (
+              <TableRow key={u.codigo_cliente} className="border-border/40">
+                <TableCell className="font-medium text-foreground">
+                  <div className="flex items-center gap-2">
+                    {u.nome}
+                    {!receberConfiavel && receber.valor > 0 && (
+                      <span
+                        title="A unidade não dá baixa no Sponte: o valor a receber inclui o que já foi pago por fora. Fica fora do total."
+                        className="whitespace-nowrap rounded bg-warning/15 px-1.5 py-0.5 text-[10px] uppercase text-warning"
+                      >
+                        sem baixa
+                      </span>
+                    )}
+                  </div>
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    "text-right tabular-nums",
+                    !receberConfiavel && "text-muted-foreground line-through decoration-warning/60",
+                  )}
+                >
+                  {receber.valor > 0 ? formatCurrency(receber.valor) : "—"}
+                </TableCell>
+                <TableCell className="text-right tabular-nums text-muted-foreground">
+                  {receber.parcelas > 0 ? formatInt(receber.parcelas) : "—"}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {pagar.valor > 0 ? formatCurrency(pagar.valor) : "—"}
+                </TableCell>
+                <TableCell className="text-right tabular-nums text-muted-foreground">
+                  {pagar.parcelas > 0 ? formatInt(pagar.parcelas) : "—"}
+                </TableCell>
+              </TableRow>
+            ))}
+            {linhas.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
+                  Nenhuma conta em aberto nesta faixa.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="border-t border-border/50 px-5 py-3 text-xs text-muted-foreground">
+        A receber inclui alunos e ex-alunos. A pagar só aparece para quem lança as contas no Sponte;
+        conta paga e não baixada lá aparece como atrasada.
+        {data.kpis.contas.receber_fora_do_total.length > 0 &&
+          ` Fora do total a receber (não dão baixa): ${data.kpis.contas.receber_fora_do_total.join(", ")}.`}
+      </p>
+    </PanelCard>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Como os numeros sao calculados
+// ---------------------------------------------------------------------------
+
+function ComoCalculamos({ data }: { data: ResumoSponte }) {
+  const regras: Array<[string, string]> = [
+    [
+      "Receita",
+      "Soma do valor pago das parcelas com data de pagamento no período (até hoje), fora as canceladas. Parcela ligada a aluno é receita de alunos; o resto, outras receitas. Capital de giro, empréstimo, aporte e ajuste de caixa ficam fora da receita.",
+    ],
+    [
+      "Despesas",
+      "Soma do valor pago das contas a pagar no período. Só algumas unidades lançam as despesas no Sponte.",
+    ],
+    [
+      "Saldo",
+      `Receita menos despesas, só das unidades que dão baixa no Sponte e lançam despesas de pelo menos ${data.kpis.despesa_minima_pct}% da receita. Nas outras o saldo seria quase toda a receita.`,
+    ],
+    [
+      "Inadimplência",
+      "Foto de hoje: valor em aberto de alunos ativos com parcela vencida há pelo menos o número de dias escolhido, dividido por tudo o que venceu até esse corte para esses alunos. Unidades que não dão baixa ficam fora. Dívida de ex-alunos aparece separada.",
+    ],
+    [
+      "Alunos ativos",
+      "Alunos com a situação Ativo no cadastro do Sponte hoje, o mesmo número que a escola vê lá. Aluno inativo com contrato ainda vigente não conta e aparece no aviso para a escola encerrar o contrato.",
+    ],
+    [
+      "Matrículas e rematrículas",
+      "Contratos com data de matrícula no período, separados pelo tipo do contrato no Sponte (matrícula ou rematrícula). Pré-matrícula não conta. Um contrato com dois cursos conta uma vez.",
+    ],
+    [
+      "Saídas",
+      "Contratos rescindidos, cancelados ou trancados com data de encerramento no período. Contrato que terminou no prazo normal não é saída.",
+    ],
+    [
+      "Contas a receber e a pagar",
+      'Valor em aberto hoje (não pago, não cancelado, não renegociado), separado por quanto tempo está vencido. "Sem atraso" são as contas que ainda vão vencer.',
+    ],
+    [
+      "Atualização",
+      "O CIP lê o Sponte de cada unidade a cada 6 horas e guarda uma cópia; a tela calcula em cima dessa cópia. Só leitura: nada é alterado no Sponte.",
+    ],
+  ];
+  return (
+    <details className="group rounded-2xl border border-border/60 bg-surface px-5 py-4 text-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between font-medium text-foreground [&::-webkit-details-marker]:hidden">
+        Como os números são calculados
+        <ChevronDown className="h-4 w-4 text-primary transition-transform group-open:rotate-180" />
+      </summary>
+      <dl className="mt-4 grid gap-x-8 gap-y-3 border-t border-border/50 pt-4 md:grid-cols-2">
+        {regras.map(([titulo, texto]) => (
+          <div key={titulo}>
+            <dt className="font-medium text-foreground">{titulo}</dt>
+            <dd className="mt-0.5 text-muted-foreground">{texto}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
 
@@ -812,13 +1101,27 @@ function motivoSemBaixa(
  * para baixo, principalmente no celular.
  */
 function AvisosDados({ data }: { data: ResumoSponte }) {
-  const { sync, sem_acesso: semAcesso, sem_baixa_recente: semBaixa, fechadas } = data;
-  const temDetalhe = semAcesso.length > 0 || semBaixa.length > 0 || fechadas.length > 0;
+  const {
+    sync,
+    sem_acesso: semAcesso,
+    sem_baixa_recente: semBaixa,
+    fechadas,
+    sem_lancamento: semLancamento,
+    fora_do_sponte: foraDoSponte,
+    contratos_abertos: contratosAbertos,
+  } = data;
+  const temDetalhe =
+    semAcesso.length > 0 ||
+    semBaixa.length > 0 ||
+    fechadas.length > 0 ||
+    semLancamento.length > 0 ||
+    foraDoSponte.length > 0 ||
+    contratosAbertos.length > 0;
   const atencao = sync.unidades_com_erro > 0 || sync.unidades_sem_sync > 0;
 
-  // "codigo nao encontrado no Sponte" -> [Alphaville, Canoas, ...]
-  const porMotivo = new Map<string, string[]>();
-  for (const u of semAcesso) porMotivo.set(u.motivo, [...(porMotivo.get(u.motivo) ?? []), u.nome]);
+  // Sem acesso e "fechadas" aparecem juntas como "sem dados": nao da para
+  // saber pelo Sponte se a unidade fechou, so que nao ha dado dela.
+  const semDados = semAcesso.length + fechadas.length;
 
   const resumo = (
     <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -837,10 +1140,16 @@ function AvisosDados({ data }: { data: ResumoSponte }) {
           {formatInt(sync.unidades_sem_sync)} aguardando a primeira leitura
         </span>
       )}
-      {semAcesso.length > 0 && (
+      {semDados > 0 && (
         <span className="flex items-center gap-1 text-warning">
           <AlertTriangle className="h-3.5 w-3.5" />
-          {formatInt(semAcesso.length)} sem acesso
+          {formatInt(semDados)} sem dados no Sponte
+        </span>
+      )}
+      {semLancamento.length > 0 && (
+        <span className="flex items-center gap-1 text-warning">
+          <AlertTriangle className="h-3.5 w-3.5" />
+          {formatInt(semLancamento.length)} não lançam o financeiro
         </span>
       )}
       {semBaixa.length > 0 && (
@@ -849,11 +1158,7 @@ function AvisosDados({ data }: { data: ResumoSponte }) {
           {formatInt(semBaixa.length)} dão baixa fora do Sponte
         </span>
       )}
-      {fechadas.length > 0 && (
-        <span>
-          {formatInt(fechadas.length)} {fechadas.length === 1 ? "fechada" : "fechadas"}
-        </span>
-      )}
+      {foraDoSponte.length > 0 && <span>{formatInt(foraDoSponte.length)} fora do Sponte</span>}
     </span>
   );
 
@@ -875,13 +1180,19 @@ function AvisosDados({ data }: { data: ResumoSponte }) {
         </span>
       </summary>
       <div className="mt-3 grid gap-4 border-t border-border/50 pt-3 md:grid-cols-2">
-        {semAcesso.length > 0 && (
+        {semDados > 0 && (
           <div>
-            <p className="font-medium text-foreground">Sem acesso no Sponte · fora dos números</p>
+            <p className="font-medium text-foreground">Sem dados no Sponte · fora dos números</p>
             <ul className="mt-1.5 space-y-1">
-              {[...porMotivo].map(([motivo, nomes]) => (
-                <li key={motivo}>
-                  <span className="text-foreground">{nomes.join(", ")}</span> — {motivo}
+              {semAcesso.map((u) => (
+                <li key={u.codigo_cliente} className="text-foreground">
+                  {u.nome}
+                </li>
+              ))}
+              {fechadas.map((u) => (
+                <li key={u.codigo_cliente}>
+                  <span className="text-foreground">{u.nome}</span>
+                  {u.com_historico && " — só o histórico antigo, no ranking"}
                 </li>
               ))}
             </ul>
@@ -901,16 +1212,46 @@ function AvisosDados({ data }: { data: ResumoSponte }) {
             </ul>
           </div>
         )}
-        {fechadas.length > 0 && (
+        {semLancamento.length > 0 && (
           <div>
-            <p className="font-medium text-foreground">Unidades fechadas</p>
+            <p className="font-medium text-foreground">
+              Não lançam mensalidades no Sponte · receita e inadimplência zeradas
+            </p>
             <ul className="mt-1.5 space-y-1">
-              {fechadas.map((u) => (
+              {semLancamento.map((u) => (
                 <li key={u.codigo_cliente}>
-                  <span className="text-foreground">{u.nome}</span> —{" "}
-                  {u.com_historico
-                    ? "histórico mantido no ranking"
-                    : "sem dados no Sponte (cliente já removido)"}
+                  <span className="text-foreground">{u.nome}</span> — nenhuma parcela a receber,{" "}
+                  {formatInt(u.alunos_ativos)} alunos ativos
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {contratosAbertos.length > 0 && (
+          <div>
+            <p className="font-medium text-foreground">
+              Alunos inativos com contrato ainda vigente · encerrar no Sponte
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {contratosAbertos.map((u) => (
+                <li key={u.codigo_cliente}>
+                  <span className="text-foreground">{u.nome}</span> — {formatInt(u.alunos)}{" "}
+                  {u.alunos === 1 ? "aluno" : "alunos"}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {foraDoSponte.length > 0 && (
+          <div>
+            <p className="font-medium text-foreground">
+              Em operação, mas fora do Sponte · sem dados no BI
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {foraDoSponte.map((u) => (
+                <li key={u.nome}>
+                  <span className="text-foreground">{u.nome}</span>
+                  {u.observacao ? ` — ${u.observacao}` : ""}
                 </li>
               ))}
             </ul>

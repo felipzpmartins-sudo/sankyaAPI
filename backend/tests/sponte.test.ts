@@ -381,3 +381,120 @@ test("bi: categorias com grafia diferente entre unidades viram uma so", () => {
     ],
   );
 });
+
+test("client: cadastro de alunos e de leitura; boleto continua bloqueado", () => {
+  const env = C.montarEnvelope("GetAlunos", { codigoCliente: 1, token: "t" }, { sParametrosBusca: "SituacaoAlunoID=-1" });
+  assert.match(env, /<GetAlunos xmlns=/);
+  assert.match(env, /<sParametrosBusca>SituacaoAlunoID=-1<\/sParametrosBusca>/);
+});
+
+test("bi: ativos pelo cadastro do Sponte, contrato aberto de inativo e atraso de exatamente 30 dias", () => {
+  const agora = "2026-12-14T00:00:00.000Z";
+  db.prepare(
+    `INSERT INTO sponte_unidades (codigo_cliente, nome, moeda, ativa, ultimo_sync_ok_em, atualizado_em)
+     VALUES (8, 'Cadastro', 'BRL', 1, ?, ?)`,
+  ).run(agora, agora);
+  const mat = db.prepare(
+    `INSERT INTO sponte_matriculas (codigo_cliente, contrato_key, aluno_id, situacao_id, tipo_contrato_id,
+       data_matricula, raw_json, synced_at) VALUES (8, ?, ?, 1, -1, '2025-03-01', '{}', ?)`,
+  );
+  // 80 e 81 ativos com contrato; 82 saiu (inativo no cadastro) mas o contrato
+  // ficou "Vigente"; 83 esta ativo no cadastro sem contrato lido.
+  mat.run("L80", 80, agora);
+  mat.run("L81", 81, agora);
+  mat.run("L82", 82, agora);
+  const ativo = db.prepare(`INSERT INTO sponte_alunos_ativos (codigo_cliente, aluno_id, synced_at) VALUES (8, ?, ?)`);
+  for (const a of [80, 81, 83]) ativo.run(a, agora);
+  db.prepare(`INSERT INTO sponte_alunos_leitura (codigo_cliente, lido_em) VALUES (8, ?)`).run(agora);
+
+  const rec = db.prepare(
+    `INSERT INTO sponte_parcelas_receber (codigo_cliente, conta_receber_id, numero_parcela, aluno_id, situacao,
+       vencimento, data_pagamento, valor_parcela, valor_pago, categoria, raw_json, synced_at)
+     VALUES (8, ?, '1', ?, ?, ?, ?, ?, ?, 'Mensalidade', '{}', ?)`,
+  );
+  rec.run(1, 81, "Quitada", "2026-12-05", "2026-12-05", 150, 150, agora); // baixa recente: unidade em dia
+  rec.run(2, 80, "Pendente", "2026-11-14", null, 100, 0, agora); // exatamente 30 dias de atraso
+  rec.run(3, 82, "Pendente", "2026-10-15", null, 200, 0, agora); // 60 dias, de quem saiu
+  rec.run(4, 81, "Pendente", "2026-12-20", null, 150, 0, agora); // a vencer
+  rec.run(5, 81, "Pendente", "2026-12-14", null, 70, 0, agora); // vence hoje: ainda nao atrasou
+  const pag = db.prepare(
+    `INSERT INTO sponte_parcelas_pagar (codigo_cliente, conta_pagar_id, numero_parcela, situacao, vencimento,
+       data_pagamento, valor_parcela, valor_pago, categoria, raw_json, synced_at)
+     VALUES (8, ?, '1', ?, ?, ?, ?, ?, 'Aluguel', '{}', ?)`,
+  );
+  pag.run(1, "Pendente", "2026-12-01", null, 50, 0, agora); // 13 dias de atraso
+  pag.run(2, "Pendente", "2026-12-30", null, 80, 0, agora); // a vencer
+  pag.run(3, "Quitada", "2026-11-30", "2026-11-30", 999, 999, agora); // paga: fora
+
+  const resumo = (diasAtraso: number) =>
+    BI.resumoSponte({
+      inicio: "2026-12-01", fim: "2026-12-31", unidades: { modo: "lista", codigos: [8] }, diasAtraso, hoje: "2026-12-14",
+    });
+  const r = resumo(30);
+  const u = r.ranking[0];
+  assert.equal(u.alunos_ativos, 3); // 80, 81 e 83 pelo cadastro
+  assert.equal(u.ativos_pelo_cadastro, true);
+  assert.equal(u.alunos_contrato_vigente, 3); // 80, 81 e 82 pelo contrato
+  assert.equal(u.contratos_abertos_inativos, 1); // 82
+  assert.deepEqual(r.contratos_abertos.map((c) => [c.nome, c.alunos]), [["Cadastro", 1]]);
+  // 30 dias certos conta em "30+"; a divida de 82 (inativo) vai para ex-alunos.
+  assert.equal(r.kpis.vencido_aberto, 100);
+  assert.equal(r.kpis.vencido_ex_alunos, 200);
+  assert.equal(resumo(31).kpis.vencido_aberto, 0);
+  // "1+ dia" nao pega o que vence hoje.
+  assert.equal(resumo(1).kpis.vencido_aberto, 100);
+
+  assert.deepEqual(u.contas.receber, {
+    a_vencer: { valor: 220, parcelas: 2 }, // 20/12 e hoje
+    ate_29: { valor: 0, parcelas: 0 },
+    de_30_59: { valor: 100, parcelas: 1 },
+    de_60_89: { valor: 200, parcelas: 1 },
+    de_90: { valor: 0, parcelas: 0 },
+  });
+  assert.deepEqual(u.contas.pagar.ate_29, { valor: 50, parcelas: 1 });
+  assert.deepEqual(u.contas.pagar.a_vencer, { valor: 80, parcelas: 1 });
+  assert.equal(r.kpis.contas.receber.de_30_59.valor, 100);
+  assert.equal(r.kpis.contas.pagar.a_vencer.valor, 80);
+});
+
+test("bi: quem nao lanca financeiro no Sponte tem aviso proprio; a receber de quem nao da baixa fica fora do total", () => {
+  const agora = "2026-12-14T00:00:00.000Z";
+  db.prepare(
+    `INSERT INTO sponte_unidades (codigo_cliente, nome, moeda, ativa, ultimo_sync_ok_em, atualizado_em)
+     VALUES (9, 'So matricula', 'BRL', 1, ?, ?), (10, 'Baixa parada', 'BRL', 1, ?, ?)`,
+  ).run(agora, agora, agora, agora);
+  db.prepare(
+    `INSERT INTO sponte_matriculas (codigo_cliente, contrato_key, aluno_id, situacao_id, tipo_contrato_id,
+       data_matricula, raw_json, synced_at) VALUES (9, 'T1', 90, 1, -1, '2025-03-01', '{}', ?)`,
+  ).run(agora);
+  const rec = db.prepare(
+    `INSERT INTO sponte_parcelas_receber (codigo_cliente, conta_receber_id, numero_parcela, aluno_id, situacao,
+       vencimento, data_pagamento, valor_parcela, valor_pago, raw_json, synced_at)
+     VALUES (10, ?, '1', 100, ?, ?, ?, 500, ?, '{}', ?)`,
+  );
+  rec.run(1, "Quitada", "2025-08-10", "2025-08-10", 500, agora); // ultima baixa ha mais de um ano
+  rec.run(2, "Pendente", "2026-10-10", null, 0, agora);
+
+  const r = BI.resumoSponte({
+    inicio: "2026-12-01", fim: "2026-12-31", unidades: { modo: "lista", codigos: [9, 10] }, diasAtraso: 30, hoje: "2026-12-14",
+  });
+  assert.deepEqual(r.sem_lancamento.map((u) => u.nome), ["So matricula"]);
+  assert.deepEqual(r.sem_baixa_recente.map((u) => u.nome), ["Baixa parada"]);
+  assert.equal(r.ranking.find((u) => u.nome === "Baixa parada")!.contas.receber.de_60_89.valor, 500);
+  assert.equal(r.kpis.contas.receber.de_60_89.valor, 0); // fora do total
+  assert.deepEqual(r.kpis.contas.receber_fora_do_total, ["Baixa parada"]);
+  assert.deepEqual(r.fora_do_sponte, []); // so aparece na visao de todas as escolas
+});
+
+test("bi: multa por rescisao com nomes diferentes vira uma categoria so", () => {
+  assert.equal(BI.chaveCategoria("RECISÃO"), BI.chaveCategoria("Rescisao Contratual"));
+  assert.equal(BI.chaveCategoria("Multa Rescisória"), BI.chaveCategoria("RECISÃO"));
+  assert.deepEqual(
+    BI.agruparPorNome([
+      { nome: "Rescisao Contratual", valor: 300 },
+      { nome: "RECISÃO", valor: 100 },
+      { nome: "Multa Rescisória", valor: 50 },
+    ]),
+    [{ nome: "Multa rescisória", valor: 450 }],
+  );
+});

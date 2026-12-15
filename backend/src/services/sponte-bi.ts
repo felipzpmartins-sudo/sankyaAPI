@@ -1,6 +1,7 @@
 import { getDb } from "../db/connection.js";
 import { getSyncState } from "../sync/state.js";
 import { unidadeFechada } from "../sponte/fechadas.js";
+import { UNIDADES_FORA_DO_SPONTE } from "../sponte/fora-do-sponte.js";
 
 /**
  * BI das unidades My Robot School (dados do Sponte).
@@ -20,17 +21,26 @@ import { unidadeFechada } from "../sponte/fechadas.js";
  *    So ~5 das 19 unidades lancam despesa no Sponte, entao o saldo so soma
  *    as unidades com despesa de pelo menos DESPESA_MINIMA_PCT da receita e
  *    baixa em dia; as outras ficam com saldo nulo.
- *  - Inadimplencia (posicao de HOJE): parcela de aluno com contrato VIGENTE,
+ *  - Inadimplencia (posicao de HOJE): parcela de aluno ATIVO (ver abaixo),
  *    nao cancelada, nao quitada, nao renegociada (a divida migrou para as
- *    parcelas novas), com saldo em aberto e vencida ha mais de `diasAtraso`
- *    dias. O % e o aberto sobre tudo o que venceu ate o corte para esses
- *    alunos. O aberto de ex-alunos sai separado (vencido_ex_alunos).
+ *    parcelas novas), com saldo em aberto e vencida ha pelo menos
+ *    `diasAtraso` dias. O % e o aberto sobre tudo o que venceu ate o corte
+ *    para esses alunos. O aberto de ex-alunos sai separado (vencido_ex_alunos).
  *  - Unidade que nao da baixa de pagamento no Sponte fica fora da
  *    inadimplencia, com aviso na tela: sem baixa, toda parcela parece vencida.
  *    Criterio: nenhuma baixa nos ultimos 60 dias (Maringa parou em set/2025)
  *    OU menos de 30% quitado entre as parcelas vencidas ha 30-120 dias (Porto
  *    Alegre: ~8%, R$ 500 mil "em aberto" que eram baixas feitas fora).
- *  - Alunos ativos: alunos distintos com contrato Vigente (posicao de hoje).
+ *  - Alunos ativos: alunos com a situacao "Ativo" no cadastro do Sponte
+ *    (posicao de hoje), o mesmo numero que a escola ve la. Unidade cujo
+ *    cadastro ainda nao foi lido conta pelo contrato Vigente. Contrato
+ *    vigente de aluno inativo e erro de cadastro da escola: sai em
+ *    `contratos_abertos_inativos` para ela encerrar no Sponte.
+ *  - Contas a receber e a pagar (posicao de hoje, nao depende do periodo):
+ *    saldo em aberto por faixa de atraso. A receber de unidade sem baixa fica
+ *    fora do total (seria dinheiro ja recebido fora do Sponte).
+ *  - Unidade lida sem nenhuma parcela a receber no historico nao lanca o
+ *    financeiro no Sponte (Goiania): aviso proprio, separado de "sem baixa".
  *  - Matriculas novas / rematriculas: contratos com data de matricula no
  *    periodo, pelo TipoContratoID do Sponte (-1 matricula, -2 rematricula),
  *    sem pre-matricula.
@@ -132,7 +142,7 @@ function ultimoDiaDoMes(anoMes: string): string {
  * caixa, espacos extras e o plural simples (s final) de cada palavra.
  */
 export function chaveCategoria(nome: string): string {
-  return nome
+  const chave = nome
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
@@ -140,7 +150,14 @@ export function chaveCategoria(nome: string): string {
     .filter(Boolean)
     .map((p) => (p.length > 3 && p.endsWith("s") ? p.slice(0, -1) : p))
     .join(" ");
+  // A multa por cancelar o contrato vem com tres nomes (dez/2026): "Rescisao
+  // Contratual" (Tatui), "Multa Rescisoria" (Criciuma) e "RECISÃO" (Piracicaba).
+  if (/\bre(s)?cis/.test(chave)) return "multa rescisoria";
+  return chave;
 }
+
+/** Rotulo fixo para grupos cuja grafia mais comum nao serve de nome. */
+const ROTULO_CATEGORIA: Record<string, string> = { "multa rescisoria": "Multa rescisória" };
 
 /** Soma as linhas com a mesma chave; o rotulo e a grafia com mais valor. */
 export function agruparPorNome(linhas: Array<{ nome: string; valor: number }>) {
@@ -148,12 +165,12 @@ export function agruparPorNome(linhas: Array<{ nome: string; valor: number }>) {
   for (const l of linhas) {
     const k = chaveCategoria(l.nome);
     const g = grupos.get(k);
-    if (!g) grupos.set(k, { nome: l.nome, maior: l.valor, valor: l.valor });
+    if (!g) grupos.set(k, { nome: ROTULO_CATEGORIA[k] ?? l.nome, maior: l.valor, valor: l.valor });
     else {
       g.valor += l.valor;
       if (l.valor > g.maior) {
         g.maior = l.valor;
-        g.nome = l.nome;
+        g.nome = ROTULO_CATEGORIA[k] ?? l.nome;
       }
     }
   }
@@ -186,6 +203,64 @@ type PorUnidade = Map<number, number>;
 function somaPorUnidade(sql: string, params: unknown[]): PorUnidade {
   const rows = getDb().prepare(sql).all(...params) as Array<{ codigo_cliente: number; v: number | null }>;
   return new Map(rows.map((r) => [r.codigo_cliente, r.v ?? 0]));
+}
+
+/** Faixas de atraso das contas em aberto, em dias desde o vencimento. */
+export const FAIXAS_CONTAS = ["a_vencer", "ate_29", "de_30_59", "de_60_89", "de_90"] as const;
+export type FaixaConta = (typeof FAIXAS_CONTAS)[number];
+export type ContasPorFaixa = Record<FaixaConta, { valor: number; parcelas: number }>;
+
+export function contasVazias(): ContasPorFaixa {
+  return Object.fromEntries(FAIXAS_CONTAS.map((f) => [f, { valor: 0, parcelas: 0 }])) as ContasPorFaixa;
+}
+
+export function somarContas(lista: ContasPorFaixa[]): ContasPorFaixa {
+  const total = contasVazias();
+  for (const c of lista) {
+    for (const f of FAIXAS_CONTAS) {
+      total[f].valor += c[f].valor;
+      total[f].parcelas += c[f].parcelas;
+    }
+  }
+  return total;
+}
+
+/**
+ * Saldo em aberto de hoje (nao cancelado, nao quitado, nao renegociado) por
+ * faixa: a vencer, atrasado ate 29 dias, 30-59, 60-89 e 90+. Movimento nao
+ * operacional (Capital de Giro de Barra da Tijuca) fica fora.
+ */
+function contasPorFaixa(
+  tabela: "sponte_parcelas_receber" | "sponte_parcelas_pagar",
+  inUnidades: string,
+  codigos: number[],
+  hoje: string,
+): Map<number, ContasPorFaixa> {
+  const linhas = getDb()
+    .prepare(
+      `SELECT codigo_cliente,
+              CASE WHEN vencimento >= ? THEN 'a_vencer'
+                   WHEN vencimento > ? THEN 'ate_29'
+                   WHEN vencimento > ? THEN 'de_30_59'
+                   WHEN vencimento > ? THEN 'de_60_89'
+                   ELSE 'de_90' END AS faixa,
+              SUM(valor_parcela - valor_pago) AS valor, COUNT(*) AS parcelas
+         FROM ${tabela}
+        WHERE ${inUnidades} AND vencimento IS NOT NULL AND ${ABERTO} AND NOT ${NAO_OPERACIONAL}
+        GROUP BY codigo_cliente, faixa`,
+    )
+    .all(hoje, menosDias(hoje, 30), menosDias(hoje, 60), menosDias(hoje, 90), ...codigos) as Array<{
+    codigo_cliente: number;
+    faixa: FaixaConta;
+    valor: number;
+    parcelas: number;
+  }>;
+  const out = new Map<number, ContasPorFaixa>();
+  for (const l of linhas) {
+    if (!out.has(l.codigo_cliente)) out.set(l.codigo_cliente, contasVazias());
+    out.get(l.codigo_cliente)![l.faixa] = { valor: l.valor ?? 0, parcelas: l.parcelas };
+  }
+  return out;
 }
 
 export function resumoSponte(p: ParamsResumo) {
@@ -277,14 +352,23 @@ export function resumoSponte(p: ParamsResumo) {
 
   // Inadimplencia separada em dois grupos. Em Londrina, 92% do aberto era de
   // ex-alunos: contrato rescindido cujas parcelas seguem "Pendente" no Sponte.
-  const ATIVO = `aluno_id IN (SELECT m.aluno_id FROM sponte_matriculas m
-                  WHERE m.codigo_cliente = sponte_parcelas_receber.codigo_cliente AND m.situacao_id = 1)`;
+  // Ativo = situacao "Ativo" no cadastro do Sponte; antes da primeira leitura
+  // do cadastro da unidade, contrato vigente.
+  const ATIVO = `(CASE WHEN EXISTS (SELECT 1 FROM sponte_alunos_leitura l
+                    WHERE l.codigo_cliente = sponte_parcelas_receber.codigo_cliente)
+                  THEN aluno_id IN (SELECT a.aluno_id FROM sponte_alunos_ativos a
+                    WHERE a.codigo_cliente = sponte_parcelas_receber.codigo_cliente)
+                  ELSE aluno_id IN (SELECT m.aluno_id FROM sponte_matriculas m
+                    WHERE m.codigo_cliente = sponte_parcelas_receber.codigo_cliente AND m.situacao_id = 1)
+                  END)`;
+  // "30+ dias": venceu ha 30 dias ou mais (vencimento <= hoje - 30). Parcela
+  // que vence hoje ainda nao esta atrasada.
   const vencido = (select: string, filtro: string) =>
     somaPorUnidade(
       `SELECT codigo_cliente, ${select} AS v FROM sponte_parcelas_receber
-        WHERE ${inUnidades} AND vencimento < ? AND ${filtro}
+        WHERE ${inUnidades} AND vencimento <= ? AND vencimento < ? AND ${filtro}
         GROUP BY codigo_cliente`,
-      [...codigos, corteVencimento],
+      [...codigos, corteVencimento, hoje],
     );
   const vencidoAberto = vencido("SUM(valor_parcela - valor_pago)", `${ABERTO} AND ${ATIVO}`);
   const vencidoTotal = vencido("SUM(valor_parcela)", `${DEVIDA} AND ${ATIVO}`);
@@ -295,12 +379,50 @@ export function resumoSponte(p: ParamsResumo) {
     `${ABERTO} AND NOT (${ATIVO}) AND COALESCE(aluno_id, 0) > 0`,
   );
 
-  const alunosAtivos = somaPorUnidade(
+  // Unidades com o cadastro de alunos ja lido (GetAlunos). As demais contam
+  // os ativos pelo contrato vigente.
+  const cadastroLido = new Set(
+    (
+      db
+        .prepare(`SELECT codigo_cliente FROM sponte_alunos_leitura WHERE ${inUnidades}`)
+        .all(...codigos) as Array<{ codigo_cliente: number }>
+    ).map((r) => r.codigo_cliente),
+  );
+  const ativosCadastro = somaPorUnidade(
+    `SELECT codigo_cliente, COUNT(*) AS v FROM sponte_alunos_ativos
+      WHERE ${inUnidades} GROUP BY codigo_cliente`,
+    codigos,
+  );
+  const alunosContratoVigente = somaPorUnidade(
     `SELECT codigo_cliente, COUNT(DISTINCT aluno_id) AS v FROM sponte_matriculas
       WHERE ${inUnidades} AND situacao_id = 1
       GROUP BY codigo_cliente`,
     codigos,
   );
+  // Aluno inativo no cadastro com contrato ainda "Vigente": a escola tirou o
+  // aluno e nao encerrou o contrato (Tatui, dez/2026: 135).
+  const contratosAbertosInativos = somaPorUnidade(
+    `SELECT codigo_cliente, COUNT(DISTINCT aluno_id) AS v FROM sponte_matriculas m
+      WHERE ${inUnidades} AND situacao_id = 1
+        AND codigo_cliente IN (SELECT codigo_cliente FROM sponte_alunos_leitura)
+        AND aluno_id NOT IN (SELECT a.aluno_id FROM sponte_alunos_ativos a WHERE a.codigo_cliente = m.codigo_cliente)
+      GROUP BY codigo_cliente`,
+    codigos,
+  );
+  const alunosAtivosDe = (c: number) =>
+    cadastroLido.has(c) ? (ativosCadastro.get(c) ?? 0) : (alunosContratoVigente.get(c) ?? 0);
+
+  // Unidade sem nenhuma parcela a receber no historico nao lanca o financeiro
+  // no Sponte (Goiania, dez/2026: 99 alunos ativos e zero parcelas).
+  const parcelasNoHistorico = somaPorUnidade(
+    `SELECT codigo_cliente, COUNT(*) AS v FROM sponte_parcelas_receber
+      WHERE ${inUnidades} GROUP BY codigo_cliente`,
+    codigos,
+  );
+
+  // Contas em aberto hoje, por faixa de atraso (independe do periodo).
+  const contasReceber = contasPorFaixa("sponte_parcelas_receber", inUnidades, codigos, hoje);
+  const contasPagar = contasPorFaixa("sponte_parcelas_pagar", inUnidades, codigos, hoje);
   const matriculasNovas = somaPorUnidade(
     `SELECT codigo_cliente, COUNT(*) AS v FROM sponte_matriculas
       WHERE ${inUnidades} AND data_matricula BETWEEN ? AND ?
@@ -367,7 +489,17 @@ export function resumoSponte(p: ParamsResumo) {
         alunos_inadimplentes: inad(v(alunosInadimplentes, c)),
         vencido_ex_alunos: inad(v(vencidoExAlunos, c)),
         ex_alunos_devedores: inad(v(exAlunosDevedores, c)),
-        alunos_ativos: v(alunosAtivos, c),
+        alunos_ativos: alunosAtivosDe(c),
+        // true: ativos pelo cadastro do Sponte; false: pelo contrato vigente.
+        ativos_pelo_cadastro: cadastroLido.has(c),
+        alunos_contrato_vigente: v(alunosContratoVigente, c),
+        contratos_abertos_inativos: cadastroLido.has(c) ? v(contratosAbertosInativos, c) : null,
+        // Tem alguma parcela a receber no historico (usa o financeiro do Sponte).
+        lanca_financeiro: v(parcelasNoHistorico, c) > 0,
+        contas: {
+          receber: contasReceber.get(c) ?? contasVazias(),
+          pagar: contasPagar.get(c) ?? contasVazias(),
+        },
         matriculas_novas: v(matriculasNovas, c),
         rematriculas: v(rematriculas, c),
         saidas: saidas.get(c) ?? 0,
@@ -413,6 +545,17 @@ export function resumoSponte(p: ParamsResumo) {
     vencido_ex_alunos: soma(emDiaBRL, "vencido_ex_alunos"),
     ex_alunos_devedores: soma(emDiaBRL, "ex_alunos_devedores"),
     alunos_ativos: somaBRL("alunos_ativos"),
+    alunos_contrato_vigente: somaBRL("alunos_contrato_vigente"),
+    contratos_abertos_inativos: somaBRL("contratos_abertos_inativos"),
+    // A receber so das unidades que dao baixa: nas outras o "aberto" ja foi
+    // recebido fora do Sponte. A pagar de todas.
+    contas: {
+      receber: somarContas(emDiaBRL.map((r) => r.contas.receber)),
+      pagar: somarContas(noTotal.map((r) => r.contas.pagar)),
+      receber_fora_do_total: noTotal
+        .filter((r) => !r.financeiro_em_dia && r.lanca_financeiro && !r.fechada)
+        .map((r) => r.nome),
+    },
     matriculas_novas: somaBRL("matriculas_novas"),
     rematriculas: somaBRL("rematriculas"),
     saidas: { total: somaBRL("saidas"), ...saidasPorTipo },
@@ -526,9 +669,20 @@ export function resumoSponte(p: ParamsResumo) {
       .filter((r) => !r.no_consolidado)
       .map((r) => ({ codigo_cliente: r.codigo_cliente, nome: r.nome, moeda: r.moeda })),
     taxa_baixa_minima: TAXA_BAIXA_MINIMA,
+    // Lidas, abertas e sem nenhuma parcela a receber: nao usam o financeiro do Sponte.
+    sem_lancamento: ranking
+      .filter((r) => !r.lanca_financeiro && r.ultimo_sync_ok_em && !r.fechada)
+      .map((r) => ({ codigo_cliente: r.codigo_cliente, nome: r.nome, alunos_ativos: r.alunos_ativos })),
+    // Em operacao mas fora do Sponte; so na visao de todas as escolas.
+    fora_do_sponte: p.unidades.modo === "todas" ? UNIDADES_FORA_DO_SPONTE : [],
+    // Alunos inativos no cadastro com contrato ainda vigente, por unidade.
+    contratos_abertos: ranking
+      .filter((r) => (r.contratos_abertos_inativos ?? 0) > 0 && !r.fechada)
+      .map((r) => ({ codigo_cliente: r.codigo_cliente, nome: r.nome, alunos: r.contratos_abertos_inativos! }))
+      .sort((a, b) => b.alunos - a.alunos),
     sem_baixa_recente: ranking
-      // Fechada nao da baixa porque parou de operar: nao e aviso.
-      .filter((r) => !r.financeiro_em_dia && r.ultimo_sync_ok_em && !r.fechada)
+      // Fechada nao da baixa porque parou de operar; quem nao lanca nada tem aviso proprio.
+      .filter((r) => !r.financeiro_em_dia && r.ultimo_sync_ok_em && !r.fechada && r.lanca_financeiro)
       .map((r) => ({
         codigo_cliente: r.codigo_cliente,
         nome: r.nome,
