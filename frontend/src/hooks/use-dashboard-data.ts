@@ -351,9 +351,10 @@ export function useRateioDashboard(
   });
 }
 
-export function useFilterOptions() {
+export function useFilterOptions(enabled = true) {
   return useQuery({
     queryKey: ["filter-options"],
+    enabled,
     queryFn: async () => {
       const [empresas, projetos, vendedores, health] = await Promise.all([
         apiJson<{ empresas: Array<{ CODEMP: number; NOMEFANTASIA: string }> }>("/api/empresas"),

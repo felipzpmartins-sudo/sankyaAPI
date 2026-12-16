@@ -16,7 +16,8 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AppShell } from "../components/layout/AppShell";
 import { FiltersProvider } from "../lib/filters-context";
 import { SnapshotProvider } from "../lib/snapshot-context";
-import { LoginGate } from "../components/LoginGate";
+import { LoginGate, useAuthUser } from "../components/LoginGate";
+import { ROTA_PERFIL_UNIDADES, soUnidades } from "../lib/acesso";
 
 function NotFoundComponent() {
   return (
@@ -93,8 +94,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:title", content: "Dashboards Sankhya · Grupo MKR" },
       {
         property: "og:description",
-        content:
-          "Visão executiva consolidada: faturamento, DRE e qualidade do dado.",
+        content: "Visão executiva consolidada: faturamento, DRE e qualidade do dado.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -144,6 +144,18 @@ function RootComponent() {
 }
 
 function AccessScope() {
+  const user = useAuthUser();
+  const pathname = useRouterState({ select: (r) => r.location.pathname });
+  const router = useRouter();
+  const foraDaArea = soUnidades(user) && !pathname.startsWith(ROTA_PERFIL_UNIDADES);
+
+  // Conta so de unidades: qualquer outra tela volta para a aba das unidades.
+  useEffect(() => {
+    if (foraDaArea) void router.navigate({ to: ROTA_PERFIL_UNIDADES, replace: true });
+  }, [foraDaArea, router]);
+
+  if (foraDaArea) return null;
+
   return (
     <FiltersProvider>
       <SnapshotProvider>

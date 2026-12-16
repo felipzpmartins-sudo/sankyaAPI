@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowRight,
   BarChart3,
@@ -31,7 +38,7 @@ type LoginResponse = {
 
 export type AppUser = {
   email: string;
-  role: "executive" | "viacerta";
+  role: "executive" | "viacerta" | "unidades";
   /** Conta criada com senha temporaria e ainda nao trocada. */
   deveTrocarSenha?: boolean;
 };
@@ -143,7 +150,8 @@ export function LoginGate({ children }: { children: ReactNode }) {
               Decisões melhores começam com uma visão clara.
             </h1>
             <p className="mt-6 max-w-lg text-base leading-7 text-slate-400 xl:text-lg">
-              Acompanhe os indicadores do Grupo MKR em um ambiente seguro, conectado e feito para transformar dados em direção.
+              Acompanhe os indicadores do Grupo MKR em um ambiente seguro, conectado e feito para
+              transformar dados em direção.
             </p>
 
             <div className="mt-10 grid max-w-xl grid-cols-2 gap-4">
@@ -196,7 +204,10 @@ export function LoginGate({ children }: { children: ReactNode }) {
 
             <form onSubmit={submit} className="space-y-5" noValidate>
               <div>
-                <label htmlFor="login-email" className="mb-2 block text-sm font-medium text-slate-200">
+                <label
+                  htmlFor="login-email"
+                  className="mb-2 block text-sm font-medium text-slate-200"
+                >
                   E-mail
                 </label>
                 <div className="group relative">
@@ -245,7 +256,11 @@ export function LoginGate({ children }: { children: ReactNode }) {
                     aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
                     aria-pressed={showPassword}
                   >
-                    {showPassword ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
+                    {showPassword ? (
+                      <EyeOff className="h-4.5 w-4.5" />
+                    ) : (
+                      <Eye className="h-4.5 w-4.5" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -302,8 +317,12 @@ function Brand() {
         <BarChart3 className="relative h-5 w-5" />
       </span>
       <span>
-        <span className="block text-[17px] font-semibold leading-tight tracking-[-0.02em] text-white">Sankhya</span>
-        <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-slate-500">Executive 3.0</span>
+        <span className="block text-[17px] font-semibold leading-tight tracking-[-0.02em] text-white">
+          Sankhya
+        </span>
+        <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-slate-500">
+          Executive 3.0
+        </span>
       </span>
     </div>
   );

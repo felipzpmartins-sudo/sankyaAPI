@@ -1,6 +1,16 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { useFilterOptions } from "@/hooks/use-dashboard-data";
+import { useAuthUser } from "@/components/LoginGate";
+import { soUnidades } from "@/lib/acesso";
 
 export type Empresa = { codemp: number; nome: string };
 export type Projeto = { codproj: number; nome: string };
@@ -87,7 +97,8 @@ const PROJETOS_EXCLUIDOS = new Set<number>([40_701_000]);
 
 export function FiltersProvider({ children }: { children: ReactNode }) {
   const [filters, setState] = useState<GlobalFilters>(defaultFilters);
-  const options = useFilterOptions();
+  // Conta so de unidades nao alcanca as rotas do Sankhya: nem pede.
+  const options = useFilterOptions(!soUnidades(useAuthUser()));
   const snapshotApplied = useRef(false);
 
   useEffect(() => {
@@ -95,9 +106,12 @@ export function FiltersProvider({ children }: { children: ReactNode }) {
     if (!snapshotDate || snapshotApplied.current) return;
     snapshotApplied.current = true;
     const grupo04 = (options.data?.projetos ?? [])
-      .filter((projeto) => projeto.codproj >= 40_100_000 &&
+      .filter(
+        (projeto) =>
+          projeto.codproj >= 40_100_000 &&
           projeto.codproj <= 40_999_999 &&
-          !PROJETOS_EXCLUIDOS.has(projeto.codproj))
+          !PROJETOS_EXCLUIDOS.has(projeto.codproj),
+      )
       .map((projeto) => projeto.codproj);
     setState((previous) => ({
       ...previous,
@@ -107,28 +121,34 @@ export function FiltersProvider({ children }: { children: ReactNode }) {
     }));
   }, [options.data?.projetos, options.data?.snapshotDate]);
 
-  const value = useMemo<FiltersCtx>(() => ({
-    filters,
-    empresas: options.data?.empresas ?? [],
-    projetos: options.data?.projetos ?? [],
-    vendedores: options.data?.vendedores ?? [],
-    setFilters: (patch) =>
-      setState((previous) => ({ ...previous, ...normalizaPeriodo(previous, patch) })),
-    resetFilters: () => {
-      const next = defaultFilters();
-      const snapshotDate = options.data?.snapshotDate;
-      const grupo04 = (options.data?.projetos ?? [])
-        .filter((projeto) => projeto.codproj >= 40_100_000 &&
-          projeto.codproj <= 40_999_999 &&
-          !PROJETOS_EXCLUIDOS.has(projeto.codproj))
-        .map((projeto) => projeto.codproj);
-      setState({
-        ...next,
-        projetos: grupo04,
-        ...(snapshotDate ? { dataInicio: yearStart(snapshotDate), dataFim: snapshotDate } : {}),
-      });
-    },
-  }), [filters, options.data]);
+  const value = useMemo<FiltersCtx>(
+    () => ({
+      filters,
+      empresas: options.data?.empresas ?? [],
+      projetos: options.data?.projetos ?? [],
+      vendedores: options.data?.vendedores ?? [],
+      setFilters: (patch) =>
+        setState((previous) => ({ ...previous, ...normalizaPeriodo(previous, patch) })),
+      resetFilters: () => {
+        const next = defaultFilters();
+        const snapshotDate = options.data?.snapshotDate;
+        const grupo04 = (options.data?.projetos ?? [])
+          .filter(
+            (projeto) =>
+              projeto.codproj >= 40_100_000 &&
+              projeto.codproj <= 40_999_999 &&
+              !PROJETOS_EXCLUIDOS.has(projeto.codproj),
+          )
+          .map((projeto) => projeto.codproj);
+        setState({
+          ...next,
+          projetos: grupo04,
+          ...(snapshotDate ? { dataInicio: yearStart(snapshotDate), dataFim: snapshotDate } : {}),
+        });
+      },
+    }),
+    [filters, options.data],
+  );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

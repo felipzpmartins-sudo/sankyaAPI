@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Input } from "@/components/ui/input";
 import { useAuthUser } from "@/components/LoginGate";
-import { podeVerViaCerta } from "@/lib/acesso";
+import { ROTA_PERFIL_UNIDADES, podeVerViaCerta, soUnidades } from "@/lib/acesso";
 
 type NavItem = {
   title: string;
@@ -93,9 +93,11 @@ function NavList({ items, currentPath }: { items: NavItem[]; currentPath: string
 export function AppSidebar() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const user = useAuthUser();
-  const visibleDashboards = podeVerViaCerta(user?.email)
-    ? dashboards
-    : dashboards.filter((item) => item.url !== "/via-certa");
+  const visibleDashboards = soUnidades(user)
+    ? dashboards.filter((item) => item.url === ROTA_PERFIL_UNIDADES)
+    : podeVerViaCerta(user?.email)
+      ? dashboards
+      : dashboards.filter((item) => item.url !== "/via-certa");
 
   return (
     <Sidebar

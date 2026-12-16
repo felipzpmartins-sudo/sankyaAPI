@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { autenticarUsuarioArmazenado } from "./usuarios.js";
+import { perfilDaConta, rotaPermitida } from "./acesso.js";
 
 const PUBLIC_ROUTES = new Set(["/health", "/auth/login"]);
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -16,8 +17,9 @@ export type AppUser = {
    * "viacerta" continua aceito na validacao de sessao para que os tokens
    * emitidos antes dessa liberacao sigam validos ate expirar — e, como as
    * restricoes por papel sairam, eles ja veem tudo tambem.
+   * "unidades" ve so a aba do Sponte (ver acesso.ts).
    */
-  role: "executive" | "viacerta";
+  role: "executive" | "viacerta" | "unidades";
   /**
    * Conta criada com senha inicial e ainda nao trocada. Enquanto for true a
    * tela so mostra o formulario de nova senha. Ausente nos tokens emitidos
@@ -160,7 +162,7 @@ export function authenticateLogin(email: string, password: string): AppUser | nu
   if (armazenado) {
     return {
       email: armazenado.email,
-      role: "executive",
+      role: perfilDaConta(armazenado.email),
       deveTrocarSenha: armazenado.deve_trocar_senha === 1,
     };
   }
@@ -203,7 +205,7 @@ export function getSessionUser(token: string): AppUser | null {
     const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { user?: AppUser };
     if (
       typeof decoded.user?.email !== "string" ||
-      (decoded.user.role !== "executive" && decoded.user.role !== "viacerta")
+      !["executive", "viacerta", "unidades"].includes(decoded.user.role)
     ) {
       return null;
     }
@@ -223,10 +225,22 @@ export function requireApiToken(req: Request, res: Response, next: NextFunction)
     return;
   }
 
-  if (!isValidSessionToken(extractBearerToken(req))) {
+  const token = extractBearerToken(req);
+  if (!isValidSessionToken(token)) {
     res.status(401).json({
       error: "unauthorized",
       message: "Sessao invalida ou expirada.",
+    });
+    return;
+  }
+
+  // 403, nao 401: a sessao vale, so nao alcanca esta area (o painel nao
+  // derruba o login ao receber 403).
+  const user = getSessionUser(token);
+  if (user && !rotaPermitida(user.role, req.path)) {
+    res.status(403).json({
+      error: "forbidden",
+      message: "Esta conta nao tem acesso a esta area.",
     });
     return;
   }
